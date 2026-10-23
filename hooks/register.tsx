@@ -40,8 +40,6 @@ type ZhipuBody = {
     limits?: {
       type?: string
       percentage?: number
-      usage?: number
-      currentValue?: number
     }[]
   }
 }
@@ -238,12 +236,13 @@ async function fetchZhipu($: EngineInterface, key: string): Promise<{ parts: Quo
         sep()
         parts.push({ text: '剩' })
         parts.push({ text: `${left}%`, tone: toneOf(left) })
-      } else if (l.type === 'TIME_LIMIT') {
-        sep()
-        parts.push({ text: `${l.currentValue ?? 0}/${l.usage ?? 0}次` })
       }
     }
-    if (body.data?.level) parts.push({ text: ` [${body.data.level}]`, dim: true })
+    // Levels come as `lite`, `pro`, `max`: the badge reads better capitalised.
+    if (body.data?.level) {
+      const level = body.data.level
+      parts.push({ text: ` [${level[0].toUpperCase()}${level.slice(1)}]`, dim: true })
+    }
     return { parts: parts.length ? parts : [{ text: '无配额数据', dim: true }] }
   } catch (e) {
     return { parts: [{ text: `查询失败: ${errText(e)}`, tone: 'bad' }] }

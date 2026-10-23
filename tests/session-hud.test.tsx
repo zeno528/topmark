@@ -54,7 +54,7 @@ const BODIES: Record<string, unknown> = {
   },
   bigmodel: {
     success: true,
-    data: { level: 'pro', limits: [{ type: 'TOKENS_LIMIT', percentage: 44 }] },
+    data: { level: 'pro', limits: [{ type: 'TOKENS_LIMIT', percentage: 44 }, { type: 'TIME_LIMIT', usage: 1000, currentValue: 1 }] },
   },
 }
 
@@ -151,6 +151,16 @@ test('the band shows the working tree diff', async ($, on) => {
   expect((await band.find({ type: 'Text', text: /^\+16$/ }))?.text).toBeDefined()
   expect((await band.find({ type: 'Text', text: /^-3$/ }))?.text).toBeDefined()
   await band.unmount()
+})
+
+test('Zhipu shows a capitalised level and no run count', async ($, on) => {
+  wire($, on, 'https://open.bigmodel.cn/api/anthropic')
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  const answer = await $.command.run({ command: 'quota', args: '' })
+  expect(answer.text).toContain('剩56%')
+  expect(answer.text).toContain('[Pro]')
+  expect(answer.text).not.toContain('次')
 })
 
 test('the band shows the active provider usage', async ($, on) => {
