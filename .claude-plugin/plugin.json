@@ -1,0 +1,6 @@
+{
+  "name": "session-hud",
+  "version": "0.1.0",
+  "description": "Context fill, cost and git branch above the prompt, with a /hud pane",
+  "author": { "name": "zwf" }
+}
