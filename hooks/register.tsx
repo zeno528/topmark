@@ -6,6 +6,10 @@ const QUOTA_TICK_MS = 30_000
 
 type Tone = 'ok' | 'warn' | 'bad' | 'muted'
 
+// One run of quota text. Only the figures carry a tone; the words around them
+// stay plain or dim, so the colour marks the number and nothing else.
+type QuotaPart = { text: string; tone?: Tone; dim?: boolean }
+
 type MiniMaxBody = {
   base_resp?: { status_code?: number; status_msg?: string }
   model_remains?: {
@@ -53,7 +57,7 @@ let effort = ''
 
 let quotaProvider = ''
 let quotaText = ''
-let quotaTone: Tone = 'muted'
+let quotaParts: QuotaPart[] = []
 let quotaSig = ''
 let quotaAt = 0
 let quotaBusy = false
@@ -64,10 +68,43 @@ const k = (n: number) =>
 
 const levelColor = (p: number) => (p >= 85 ? 'red' : p >= 60 ? 'yellow' : 'green')
 
+// The effort levels in Claude Code's own colours, low to max: yellow, green,
+// blue, light purple, deep purple.
+const effortColor = (level: string) => {
+  switch (level.toLowerCase()) {
+    case 'low':
+      return 'yellow'
+    case 'medium':
+      return 'green'
+    case 'high':
+      return 'blue'
+    case 'xhigh':
+      return 'magentaBright'
+    case 'max':
+      return 'magenta'
+    default:
+      return undefined
+  }
+}
+
 const toneColor = (t: Tone) =>
   t === 'bad' ? 'red' : t === 'warn' ? 'yellow' : t === 'ok' ? 'green' : undefined
 
-const hours = (ms: number) => `${Math.round((ms / 3600000) * 10) / 10}h`
+// Countdowns read "1h4m" and "4d12h": minutes for the 5-hour window, hours
+// for the weekly one, and the leading unit alone when the rest is zero.
+const countdownMinutes = (ms: number) => {
+  const total = Math.max(0, Math.round(ms / 60000))
+  const h = Math.floor(total / 60)
+  const m = total % 60
+  return h === 0 ? `${m}m` : m === 0 ? `${h}h` : `${h}h${m}m`
+}
+
+const countdownHours = (ms: number) => {
+  const total = Math.max(0, Math.round(ms / 3600000))
+  const d = Math.floor(total / 24)
+  const h = total % 24
+  return d === 0 ? `${h}h` : h === 0 ? `${d}d` : `${d}d${h}h`
+}
 
 // "MiniMax-M3.1-Flash[1M]" reads better in a band as "MiniMax-M3.1-Flash"
 const shortModel = (m: string) => m.replace(/\[[^\]]*\]$/, '')
@@ -132,75 +169,90 @@ async function readGit($: EngineInterface) {
   }
 }
 
-async function fetchMiniMax($: EngineInterface, key: string): Promise<{ text: string; tone: Tone }> {
+const toneOf = (left: number): Tone => (left <= 10 ? 'bad' : left <= 30 ? 'warn' : 'ok')
+
+async function fetchMiniMax($: EngineInterface, key: string): Promise<{ parts: QuotaPart[] }> {
   try {
     const res = await $.http.fetch('https://api.minimax.cn/v1/token_plan/remains', {
       headers: { Authorization: `Bearer ${key}` },
     })
     const body = JSON.parse(res.text) as MiniMaxBody
     const base = body.base_resp
-    if (base && base.status_code !== 0) return { text: base.status_msg || '查询失败', tone: 'bad' }
+    if (base && base.status_code !== 0) return { parts: [{ text: base.status_msg || '查询失败', tone: 'bad' }] }
     const all = body.model_remains ?? []
     const m = all.find(x => x.model_name === 'general') ?? all[0]
-    if (!m) return { text: '无数据', tone: 'muted' }
+    if (!m) return { parts: [{ text: '无数据', dim: true }] }
     const five = m.current_interval_remaining_percent ?? 0
     const week = m.current_weekly_remaining_percent ?? 0
-    const low = Math.min(five, week)
     return {
-      text: `5小时 剩${five}% (${hours(m.remains_time ?? 0)}后) · 每周 剩${week}% (${Math.round(
-        (m.weekly_remains_time ?? 0) / 86400000,
-      )}天后)`,
-      tone: low <= 10 ? 'bad' : low <= 30 ? 'warn' : 'ok',
+      parts: [
+        { text: '5小时 剩' },
+        { text: `${five}%`, tone: toneOf(five) },
+        { text: ` (${countdownMinutes(m.remains_time ?? 0)}) · 每周 剩` },
+        { text: `${week}%`, tone: toneOf(week) },
+        { text: ` (${countdownHours(m.weekly_remains_time ?? 0)})` },
+      ],
     }
   } catch (e) {
-    return { text: `查询失败: ${errText(e)}`, tone: 'bad' }
+    return { parts: [{ text: `查询失败: ${errText(e)}`, tone: 'bad' }] }
   }
 }
 
-async function fetchDeepSeek($: EngineInterface, key: string): Promise<{ text: string; tone: Tone }> {
+async function fetchDeepSeek($: EngineInterface, key: string): Promise<{ parts: QuotaPart[] }> {
   try {
     const res = await $.http.fetch('https://api.deepseek.com/user/balance', {
       headers: { Authorization: `Bearer ${key}` },
     })
     const body = JSON.parse(res.text) as DeepSeekBody
-    if (body.error) return { text: body.error.message || '查询失败', tone: 'bad' }
+    if (body.error) return { parts: [{ text: body.error.message || '查询失败', tone: 'bad' }] }
     const list = body.balance_infos ?? []
     const b = list.find(x => x.currency === 'CNY') ?? list[0]
-    if (!b) return { text: '无余额数据', tone: 'muted' }
+    if (!b) return { parts: [{ text: '无余额数据', dim: true }] }
     return {
-      text: `余额 ¥${b.total_balance} (充值 ¥${b.topped_up_balance} / 赠金 ¥${b.granted_balance})`,
-      tone: body.is_available === false ? 'bad' : 'ok',
+      parts: [
+        { text: '余额 ' },
+        { text: `¥${b.total_balance}`, tone: body.is_available === false ? 'bad' : 'ok' },
+        { text: ` (充值 ¥${b.topped_up_balance} / 赠金 ¥${b.granted_balance})`, dim: true },
+      ],
     }
   } catch (e) {
-    return { text: `查询失败: ${errText(e)}`, tone: 'bad' }
+    return { parts: [{ text: `查询失败: ${errText(e)}`, tone: 'bad' }] }
   }
 }
 
-async function fetchZhipu($: EngineInterface, key: string): Promise<{ text: string; tone: Tone }> {
+async function fetchZhipu($: EngineInterface, key: string): Promise<{ parts: QuotaPart[] }> {
   try {
     const res = await $.http.fetch('https://open.bigmodel.cn/api/monitor/usage/quota/limit', {
       headers: { Authorization: key, 'Content-Type': 'application/json' },
     })
     const body = JSON.parse(res.text) as ZhipuBody
-    if (!body.success) return { text: body.msg || '查询失败', tone: 'bad' }
+    if (!body.success) return { parts: [{ text: body.msg || '查询失败', tone: 'bad' }] }
     const limits = body.data?.limits ?? []
-    const parts: string[] = []
-    let low = 100
+    const parts: QuotaPart[] = []
+    const sep = () => {
+      if (parts.length) parts.push({ text: ' · ' })
+    }
     for (const l of limits) {
       if (l.type === 'TOKENS_LIMIT') {
         const left = Math.round(100 - (l.percentage ?? 0))
-        low = Math.min(low, left)
-        parts.push(`剩${left}%`)
-      } else if (l.type === 'TIME_LIMIT') parts.push(`${l.currentValue ?? 0}/${l.usage ?? 0}次`)
+        sep()
+        parts.push({ text: '剩' })
+        parts.push({ text: `${left}%`, tone: toneOf(left) })
+      } else if (l.type === 'TIME_LIMIT') {
+        sep()
+        parts.push({ text: `${l.currentValue ?? 0}/${l.usage ?? 0}次` })
+      }
     }
-    const level = body.data?.level ? ` [${body.data.level}]` : ''
-    return {
-      text: parts.length ? `${parts.join(' · ')}${level}` : '无配额数据',
-      tone: low <= 10 ? 'bad' : low <= 30 ? 'warn' : 'ok',
-    }
+    if (body.data?.level) parts.push({ text: ` [${body.data.level}]`, dim: true })
+    return { parts: parts.length ? parts : [{ text: '无配额数据', dim: true }] }
   } catch (e) {
-    return { text: `查询失败: ${errText(e)}`, tone: 'bad' }
+    return { parts: [{ text: `查询失败: ${errText(e)}`, tone: 'bad' }] }
   }
+}
+
+function setQuota(parts: QuotaPart[]) {
+  quotaParts = parts
+  quotaText = parts.map(p => p.text).join('')
 }
 
 async function refreshQuota($: EngineInterface, force: boolean) {
@@ -215,14 +267,16 @@ async function refreshQuota($: EngineInterface, force: boolean) {
   quotaProvider = cfg.provider
   try {
     if (!cfg.provider) {
-      quotaText = cfg.baseUrl ? `未适配的供应商（${cfg.baseUrl}）` : 'settings.json 未设置 ANTHROPIC_BASE_URL'
-      quotaTone = 'muted'
+      setQuota([
+        {
+          text: cfg.baseUrl ? `未适配的供应商（${cfg.baseUrl}）` : 'settings.json 未设置 ANTHROPIC_BASE_URL',
+          dim: true,
+        },
+      ])
     } else if (!cfg.token) {
-      quotaText = 'settings.json 未设置密钥'
-      quotaTone = 'muted'
+      setQuota([{ text: 'settings.json 未设置密钥', dim: true }])
     } else {
-      quotaText = '查询中…'
-      quotaTone = 'muted'
+      setQuota([{ text: '查询中…', dim: true }])
       $.ui.invalidate('ui.render')
       const answer =
         cfg.provider === 'MiniMax'
@@ -232,8 +286,7 @@ async function refreshQuota($: EngineInterface, force: boolean) {
             : await fetchZhipu($, cfg.token)
       // A profile switch mid-flight beats this answer; drop it.
       if (quotaSig !== sig) return
-      quotaText = answer.text
-      quotaTone = answer.tone
+      setQuota(answer.parts)
     }
   } finally {
     quotaAt = Date.now()
@@ -318,14 +371,31 @@ export const register: Register = on => {
           <Text color={color} tabular>{pct}%</Text>
           <Text dimColor tabular>{k(context.tokens ?? 0)}/{k(context.window)}</Text>
           {cost ? <Text dimColor tabular>${cost.usd.toFixed(2)}</Text> : null}
-          {model ? <Text dimColor>{shortModel(model)}{effort ? ` · ${effort}` : ''}</Text> : null}
+          {model ? (
+            <Box flexDirection="row" columnGap={1}>
+              <Text dimColor>{shortModel(model)}</Text>
+              {effort ? <Text dimColor>·</Text> : null}
+              {effort ? <Text color={effortColor(effort)}>{effort}</Text> : null}
+            </Box>
+          ) : null}
           {branch ? <Text dimColor>{branch}{dirty ? '*' : ''}</Text> : null}
           {added > 0 ? <Text color="green" tabular>+{added}</Text> : null}
           {removed > 0 ? <Text color="red" tabular>-{removed}</Text> : null}
         </Box>
         <Box flexDirection="row" columnGap={2}>
-          <Text dimColor>{quotaProvider || '用量'}</Text>
-          <Text color={toneColor(quotaTone)}>{quotaText || '…'}</Text>
+          <Text dimColor>usage</Text>
+          <Box flexDirection="row">
+            {quotaProvider ? <Text>{`${quotaProvider}  `}</Text> : null}
+            {quotaParts.length > 0 ? (
+              quotaParts.map(p => (
+                <Text color={p.tone ? toneColor(p.tone) : undefined} dimColor={p.dim}>
+                  {p.text}
+                </Text>
+              ))
+            ) : (
+              <Text dimColor>…</Text>
+            )}
+          </Box>
         </Box>
       </Box>
     )
@@ -349,7 +419,12 @@ export const register: Register = on => {
       <Box flexDirection="column">
         {row('context', `${pct}%   ${k(context.tokens ?? 0)} / ${k(context.window)}`, color)}
         {row('cost', cost ? `$${cost.usd.toFixed(4)}` : 'n/a')}
-        {row('model', `${model || 'n/a'}${effort ? ` · ${effort}` : ''}`)}
+        <Box flexDirection="row" columnGap={2}>
+          <Text dimColor>{'model'.padEnd(8)}</Text>
+          <Text>{model || 'n/a'}</Text>
+          {effort ? <Text dimColor>·</Text> : null}
+          {effort ? <Text color={effortColor(effort)}>{effort}</Text> : null}
+        </Box>
         {row('activity', `${mins}m   turns ${turns}   tools ${tools}`)}
         {row('branch', branch ? `${branch}${dirty ? ' (dirty)' : ''}` : 'not a repo')}
         {added > 0 || removed > 0 ? (
@@ -361,7 +436,17 @@ export const register: Register = on => {
         ) : null}
         {limits ? row('limits', limits) : null}
         <Text dimColor>{rule}</Text>
-        {row('用量', `${quotaProvider ? `${quotaProvider}  ` : ''}${quotaText || '…'}`, toneColor(quotaTone))}
+        <Box flexDirection="row" columnGap={2}>
+          <Text dimColor>{'用量'.padEnd(8)}</Text>
+          <Box flexDirection="row">
+            {quotaProvider ? <Text>{`${quotaProvider}  `}</Text> : null}
+            {quotaParts.map(p => (
+              <Text color={p.tone ? toneColor(p.tone) : undefined} dimColor={p.dim}>
+                {p.text}
+              </Text>
+            ))}
+          </Box>
+        </Box>
         <Box flexDirection="row" columnGap={2}>
           <Button
             key="refresh"

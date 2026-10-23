@@ -16,7 +16,9 @@ Above the prompt, two rows behind a left accent bar:
 
 - `ctx` — the context window's fill, green under 60%, yellow to 85%, red above.
 - `$` — what the session has cost so far.
-- the model in use and the reasoning effort level.
+- the model in use and the reasoning effort level, coloured by level the way
+  Claude Code does: `low` yellow, `medium` green, `high` blue, `xhigh` light
+  purple, `max` deep purple.
 - the branch, with `*` when the working tree has uncommitted changes.
 - `+16 -3` — lines added and removed in the working tree, green and red, as
   `git diff --numstat` counts them. It refreshes when a turn ends.
@@ -44,7 +46,7 @@ a **刷新用量** button.
 
 | Provider | Detected by | Endpoint | Reports |
 | --- | --- | --- | --- |
-| MiniMax | `minimax` in the base URL | `api.minimax.cn/v1/token_plan/remains` | 5-hour and weekly windows, percent left and reset time |
+| MiniMax | `minimax` in the base URL | `api.minimax.cn/v1/token_plan/remains` | 5-hour and weekly windows, percent left, countdown as `1h4m` / `4d12h` |
 | DeepSeek | `deepseek` in the base URL | `api.deepseek.com/user/balance` | account balance, split into topped-up and granted |
 | 智谱 GLM | `bigmodel` / `zhipu` in the base URL | `open.bigmodel.cn/api/monitor/usage/quota/limit` | each quota's percent left, and the plan level |
 

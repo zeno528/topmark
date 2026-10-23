@@ -39,8 +39,8 @@ const BODIES: Record<string, unknown> = {
     model_remains: [
       {
         model_name: 'general',
-        remains_time: 3600000,
-        weekly_remains_time: 86400000,
+        remains_time: 3900000, // 1h5m
+        weekly_remains_time: 388800000, // 4d12h
         current_interval_remaining_percent: 63,
         current_weekly_remaining_percent: 71,
       },
@@ -97,6 +97,8 @@ test('the band and the pane draw on every surface', async ($, on) => {
     // The session row: gauge + percent + tokens.
     expect((await band.find({ type: 'Text', text: /10%/ }))?.text).toBeDefined()
     expect((await band.find({ type: 'Text', text: /102\.4k\/1M/ }))?.text).toBeDefined()
+    // The effort level carries Claude Code's own colour for it.
+    expect((await band.find({ type: 'Text', text: /^max$/ }))?.props.color).toBe('magenta')
     await band.unmount()
 
     const pane = await $.ui.mount({ ...PANE, surface })
@@ -111,9 +113,14 @@ test('/quota reads the three providers and the pane shows them', async ($, on) =
 
   const answer = await $.command.run({ command: 'quota', args: '' })
   expect(answer.text).toContain('MiniMax: 5小时 剩63%')
+  expect(answer.text).toContain('(1h5m)')
+  expect(answer.text).toContain('(4d12h)')
 
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect((await pane.find({ type: 'Text', text: /MiniMax/ }))?.text).toBeDefined()
+  // The percentage carries the tone, the label and countdown do not.
+  expect((await pane.find({ type: 'Text', text: /^63%$/ }))?.props.color).toBe('green')
+  expect((await pane.find({ type: 'Text', text: /^5小时 剩$/ }))?.props.color).toBeUndefined()
   await pane.unmount()
 })
 
@@ -151,6 +158,9 @@ test('the band shows the active provider usage', async ($, on) => {
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
 
   const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect((await band.find({ type: 'Text', text: /余额 ¥5\.57/ }))?.text).toBeDefined()
+  // Only the figure is coloured; the words around it are not.
+  const amount = await band.find({ type: 'Text', text: /^¥5\.57$/ })
+  expect(amount?.props.color).toBe('green')
+  expect((await band.find({ type: 'Text', text: /^余额 $/ }))?.props.color).toBeUndefined()
   await band.unmount()
 })
