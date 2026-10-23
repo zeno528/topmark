@@ -39,7 +39,10 @@ type ZhipuBody = {
     level?: string
     limits?: {
       type?: string
+      unit?: number
+      number?: number
       percentage?: number
+      nextResetTime?: number
     }[]
   }
 }
@@ -218,6 +221,22 @@ async function fetchDeepSeek($: EngineInterface, key: string): Promise<{ parts: 
   }
 }
 
+// Zhipu names its windows "unit × number": 3 = hour, 5 = month, 6 = week.
+// Labels read the way the MiniMax row does: "5小时", "每周", "每月".
+const zhipuWindowLabel = (l: { unit?: number; number?: number }): string => {
+  const n = l.number ?? 1
+  switch (l.unit) {
+    case 3:
+      return `${n}小时`
+    case 5:
+      return n === 1 ? '每月' : `${n}月`
+    case 6:
+      return n === 1 ? '每周' : `${n}周`
+    default:
+      return '窗口'
+  }
+}
+
 async function fetchZhipu($: EngineInterface, key: string): Promise<{ parts: QuotaPart[] }> {
   try {
     const res = await $.http.fetch('https://open.bigmodel.cn/api/monitor/usage/quota/limit', {
@@ -225,17 +244,22 @@ async function fetchZhipu($: EngineInterface, key: string): Promise<{ parts: Quo
     })
     const body = JSON.parse(res.text) as ZhipuBody
     if (!body.success) return { parts: [{ text: body.msg || '查询失败', tone: 'bad' }] }
-    const limits = body.data?.limits ?? []
+    // Token windows only, shortest first, so the row reads like MiniMax's:
+    // the 5-hour window, then the weekly one.
+    const limits = (body.data?.limits ?? [])
+      .filter(l => l.type === 'TOKENS_LIMIT')
+      .sort((a, b) => (a.nextResetTime ?? Infinity) - (b.nextResetTime ?? Infinity))
     const parts: QuotaPart[] = []
-    const sep = () => {
-      if (parts.length) parts.push({ text: ' · ' })
-    }
+    const now = Date.now()
     for (const l of limits) {
-      if (l.type === 'TOKENS_LIMIT') {
-        const left = Math.round(100 - (l.percentage ?? 0))
-        sep()
-        parts.push({ text: '剩' })
-        parts.push({ text: `${left}%`, tone: toneOf(left) })
+      const left = Math.round(100 - (l.percentage ?? 0))
+      if (parts.length) parts.push({ text: ' · ' })
+      parts.push({ text: `${zhipuWindowLabel(l)} 剩` })
+      parts.push({ text: `${left}%`, tone: toneOf(left) })
+      if (l.nextResetTime !== undefined) {
+        const ms = l.nextResetTime - now
+        // Same precision as MiniMax: minutes inside a day, hours beyond it.
+        parts.push({ text: ` (${ms <= 86400000 ? countdownMinutes(ms) : countdownHours(ms)})` })
       }
     }
     // Levels come as `lite`, `pro`, `max`: the badge reads better capitalised.

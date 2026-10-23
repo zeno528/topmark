@@ -54,7 +54,15 @@ const BODIES: Record<string, unknown> = {
   },
   bigmodel: {
     success: true,
-    data: { level: 'pro', limits: [{ type: 'TOKENS_LIMIT', percentage: 44 }, { type: 'TIME_LIMIT', usage: 1000, currentValue: 1 }] },
+    data: {
+      level: 'pro',
+      limits: [
+        // The real API's shape: unit 3 = 5-hour window, unit 6 = weekly.
+        { type: 'TOKENS_LIMIT', unit: 3, number: 5, percentage: 37, nextResetTime: Date.now() + 3900000 },
+        { type: 'TOKENS_LIMIT', unit: 6, number: 1, percentage: 16, nextResetTime: Date.now() + 388800000 },
+        { type: 'TIME_LIMIT', unit: 5, number: 1, usage: 1000, currentValue: 1 },
+      ],
+    },
   },
 }
 
@@ -158,7 +166,9 @@ test('Zhipu shows a capitalised level and no run count', async ($, on) => {
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 
   const answer = await $.command.run({ command: 'quota', args: '' })
-  expect(answer.text).toContain('剩56%')
+  // The same row shape as MiniMax: labelled windows with countdowns.
+  expect(answer.text).toContain('5小时 剩63% (1h5m)')
+  expect(answer.text).toContain('每周 剩84% (4d12h)')
   expect(answer.text).toContain('[Pro]')
   expect(answer.text).not.toContain('次')
 })
