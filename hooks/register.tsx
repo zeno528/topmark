@@ -446,7 +446,7 @@ export const register: Register = on => {
           {cost ? <Text dimColor tabular>${cost.usd.toFixed(2)}</Text> : null}
           {model ? (
             <Box flexDirection="row" columnGap={1}>
-              <Text dimColor>{shortModel(model)}</Text>
+              <Text color="cyan">{shortModel(model)}</Text>
               {effort ? <Text dimColor>·</Text> : null}
               {effort ? <Text color={effortColor(effort)}>{effort}</Text> : null}
             </Box>
@@ -501,7 +501,7 @@ export const register: Register = on => {
         {row('cost', cost ? `$${cost.usd.toFixed(4)}` : 'n/a')}
         <Box flexDirection="row" columnGap={2}>
           <Text dimColor>{'model'.padEnd(8)}</Text>
-          <Text>{model || 'n/a'}</Text>
+          <Text color="cyan">{model || 'n/a'}</Text>
           {effort ? <Text dimColor>·</Text> : null}
           {effort ? <Text color={effortColor(effort)}>{effort}</Text> : null}
         </Box>
