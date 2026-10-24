@@ -22,18 +22,27 @@ Above the prompt, two rows behind a left accent bar:
 - the branch, with `*` when the working tree has uncommitted changes.
 - `+16 -3` — lines added and removed in the working tree, green and red, as
   `git diff --numstat` counts them. It refreshes when a turn ends.
+- `↻ +5 -2` — the same counts for the current round alone: one round is one
+  user request through the answer that ends it, and the figures start over the
+  moment the next round begins. A subagent's work counts into the round around
+  it.
 
 The second row is the active provider's own usage, coloured when it runs low.
 It follows the config: switch the profile that rewrites `settings.json` and the
 row switches with it, within one turn or one 30-second tick.
 
 The `/hud` pane shows the same figures in full, plus the session's turn count,
-tool call count, uptime and rate-limit windows.
+tool call count, uptime, rate-limit windows, and the round's own diff on its
+`turn` row beside the working tree's on `diff`.
 
 The model and effort come from the `turn.step` event, so they are the ones the
 actual request used — after any silent downgrade the engine applies for the
-model. Before the first turn of a session they come from the session's own
-model and the `CLAUDE_CODE_EFFORT_LEVEL` setting.
+model. Before the first turn of a session, and again after any command
+settles, they come from the session's own model and the effort the settings
+hold for it: effort is keyed per model (`modelSettings.<model>.effortLevel` in
+the merged settings), with `CLAUDE_CODE_EFFORT_LEVEL` as the session-wide
+fallback. A switch — `/model` above all — therefore shows up at once instead
+of at the next turn's first chunk.
 
 ## Provider usage
 

@@ -51,6 +51,12 @@ let branch: string | null = null
 let dirty = false
 let added = 0
 let removed = 0
+// The tree as the round began (its `turn.start`); the round's own diff is
+// today's totals against this baseline, cleared when the next round begins.
+let baseAdded = 0
+let baseRemoved = 0
+let turnAdded = 0
+let turnRemoved = 0
 let turns = 0
 let tools = 0
 let model = ''
@@ -120,6 +126,17 @@ const detectProvider = (baseUrl: string): string => {
   if (u.includes('deepseek')) return 'DeepSeek'
   if (u.includes('bigmodel') || u.includes('zhipu')) return '智谱'
   return ''
+}
+
+// Effort lives per model in the merged settings (`modelSettings.<model>`);
+// the CLAUDE_CODE_EFFORT_LEVEL env var is only the session-wide default, so a
+// mid-session switch never lands there. Look the id up whole and suffix-stripped.
+async function readEffort($: EngineInterface, modelId: string): Promise<string> {
+  const ms = (await $.settings.read({ key: 'modelSettings' })) as
+    | Record<string, { effortLevel?: string }>
+    | undefined
+  const byModel = ms?.[modelId] ?? ms?.[shortModel(modelId)]
+  return byModel?.effortLevel ?? (await $.env.get('CLAUDE_CODE_EFFORT_LEVEL')) ?? ''
 }
 
 type Config = { provider: string; baseUrl: string; token: string }
@@ -326,7 +343,7 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await readGit($)
     model = await $.session.model()
-    effort = (await $.env.get('CLAUDE_CODE_EFFORT_LEVEL')) ?? ''
+    effort = await readEffort($, model)
     // A taken command name throws; it must not take the rest of the hook down.
     try {
       await $.command.register({ name: 'hud', description: 'Open the session HUD pane' })
@@ -359,9 +376,30 @@ export const register: Register = on => {
     return next(e)
   })
 
+  // A round of the main loop begins: its diff starts over, baselined against
+  // the tree as it stands now. A subagent's turn belongs to the round around
+  // it, so those starts pass through untouched.
+  on('turn.start', async ($, e, next) => {
+    if (e.agentId === undefined) {
+      turnAdded = 0
+      turnRemoved = 0
+      await readGit($)
+      baseAdded = added
+      baseRemoved = removed
+      $.ui.invalidate('ui.render')
+    }
+    return next(e)
+  })
+
   on('turn.complete', async ($, e, next) => {
     turns += 1
     await readGit($)
+    // The round's own share; clamped at 0, a round that undoes earlier work
+    // owes no negative rows.
+    if (e.agentId === undefined) {
+      turnAdded = Math.max(0, added - baseAdded)
+      turnRemoved = Math.max(0, removed - baseRemoved)
+    }
     // Reads the config every turn, so a profile switch shows up at once.
     quietly(refreshQuota($, false))
     $.ui.invalidate('ui.render')
@@ -377,6 +415,18 @@ export const register: Register = on => {
     await refreshQuota($, true)
     await $.ui.open({ id: PANE, title: 'Session' })
     return { text: `${quotaProvider ? `${quotaProvider}: ` : ''}${quotaText}` }
+  })
+
+  // After any command settles, re-read what it may have switched — `/model`
+  // above all — so the band's fields follow at once instead of at the next
+  // turn's first chunk. Model and effort go together: effort is keyed by
+  // model in the settings, one read for both.
+  on('command.run', async ($, e, next) => {
+    const r = await next(e)
+    model = await $.session.model()
+    effort = await readEffort($, model)
+    $.ui.invalidate('ui.render')
+    return r
   })
 
   // Two rows: the session on top, the provider's own usage under it. Nothing
@@ -404,6 +454,13 @@ export const register: Register = on => {
           {branch ? <Text dimColor>{branch}{dirty ? '*' : ''}</Text> : null}
           {added > 0 ? <Text color="green" tabular>+{added}</Text> : null}
           {removed > 0 ? <Text color="red" tabular>-{removed}</Text> : null}
+          {turnAdded > 0 || turnRemoved > 0 ? (
+            <Box flexDirection="row" columnGap={2}>
+              <Text dimColor>↻</Text>
+              {turnAdded > 0 ? <Text color="green" tabular>+{turnAdded}</Text> : null}
+              {turnRemoved > 0 ? <Text color="red" tabular>-{turnRemoved}</Text> : null}
+            </Box>
+          ) : null}
         </Box>
         <Box flexDirection="row" columnGap={2}>
           <Text dimColor>usage</Text>
@@ -455,6 +512,13 @@ export const register: Register = on => {
             <Text dimColor>{'diff'.padEnd(8)}</Text>
             <Text color="green" tabular>+{added}</Text>
             <Text color="red" tabular>-{removed}</Text>
+          </Box>
+        ) : null}
+        {turnAdded > 0 || turnRemoved > 0 ? (
+          <Box flexDirection="row" columnGap={2}>
+            <Text dimColor>{'turn'.padEnd(8)}</Text>
+            <Text color="green" tabular>+{turnAdded}</Text>
+            <Text color="red" tabular>-{turnRemoved}</Text>
           </Box>
         ) : null}
         {limits ? row('limits', limits) : null}
