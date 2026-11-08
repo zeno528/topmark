@@ -491,6 +491,31 @@ const quietly = (p: Promise<unknown>) => {
 }
 
 export const register: Register = on => {
+  on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
+    if ((e.props.tool !== 'Edit' && e.props.tool !== 'Write') || e.props.isRunning || e.props.isErrored || e.props.isInterrupted || e.props.isExpanded) return next(e)
+    const output = e.props.output as { staged?: boolean; type?: string; filePath?: string; content?: string; structuredPatch?: { lines?: unknown }[] } | undefined
+    if (!output || output.staged || !Array.isArray(output.structuredPatch)) return next(e)
+    const input = e.props.input as { file_path?: unknown } | undefined
+    const path = output.filePath || (typeof input?.file_path === 'string' ? input.file_path : '')
+    if (!path) return next(e)
+    let added = 0
+    let removed = 0
+    if (output.structuredPatch.length) {
+      for (const hunk of output.structuredPatch) {
+        if (!hunk || !Array.isArray(hunk.lines) || !hunk.lines.every(line => typeof line === 'string')) return next(e)
+        for (const line of hunk.lines) {
+          if (line.startsWith('+')) added++
+          else if (line.startsWith('-')) removed++
+        }
+      }
+    } else if (e.props.tool === 'Write' && output.type === 'create' && typeof output.content === 'string') {
+      added = output.content ? output.content.split('\n').length - (output.content.endsWith('\n') ? 1 : 0) : 0
+    } else return next(e)
+    const { Box, Text } = $.ui.resolve(e)
+    const name = cwd && path.startsWith(`${cwd}/`) ? path.slice(cwd.length + 1) : path
+    return <Box flexDirection="row" columnGap={1}><Text color="green">●</Text><Text><Text bold>{output.type === 'create' ? 'Write' : 'Update'}</Text>({name})</Text><Text color="green" tabular>+{added}</Text><Text color="red" tabular>-{removed}</Text></Box>
+  })
+
   on('session.start', async ($, e, next) => {
     diffMotion.clear()
     failedCounters.clear()

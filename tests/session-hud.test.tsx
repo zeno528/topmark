@@ -28,6 +28,42 @@ const PANE = {
   },
 } as const
 
+test('file edit titles show only the changes in that edit', async ($, on) => {
+  wire($, on, 'https://api.deepseek.com/anthropic')
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const props = {
+    tool_use_id: 'edit-1', tool: 'Edit', input: { file_path: '/repo/a.ts' },
+    isRunning: false, isErrored: false, isInterrupted: false,
+    output: { structuredPatch: [{ lines: [' unchanged', '-old', '-old again', '+new', '\\ No newline at end of file'] }] },
+  }
+  const row = await $.ui.mount({ plugin: 'session-hud', component: 'ToolUse', requestId: 'edit-1', surface: 'terminal', props })
+  expect((await row.find({ type: 'Text', text: /^Update$/ }))?.text).toBeDefined()
+  expect((await row.find({ type: 'Text', text: /\/repo\/a\.ts/ }))?.text).toBeDefined()
+  expect((await row.find({ type: 'Text', text: /^\+1$/ }))?.props.color).toBe('green')
+  expect((await row.find({ type: 'Text', text: /^-2$/ }))?.props.color).toBe('red')
+  await row.redraw({ ...props, isErrored: true })
+  expect(await row.find({ type: 'Text', text: /^\+1$/ })).toBeUndefined()
+  await row.redraw({ ...props, isExpanded: true })
+  expect(await row.find({ type: 'Text', text: /^engine$/ })).toBeDefined()
+  await row.unmount()
+})
+
+test('new files count their lines without inventing an unavailable overwrite diff', async ($, on) => {
+  wire($, on, 'https://api.deepseek.com/anthropic')
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const props = {
+    tool_use_id: 'write-1', tool: 'Write', input: { file_path: '/repo/a.ts' },
+    isRunning: false, isErrored: false, isInterrupted: false,
+    output: { type: 'create', content: 'first\nsecond\n', structuredPatch: [] },
+  }
+  const row = await $.ui.mount({ plugin: 'session-hud', component: 'ToolUse', requestId: 'write-1', surface: 'terminal', props })
+  expect((await row.find({ type: 'Text', text: /^\+2$/ }))?.text).toBeDefined()
+  expect((await row.find({ type: 'Text', text: /^-0$/ }))?.text).toBeDefined()
+  await row.redraw({ ...props, output: { ...props.output, type: 'update' } })
+  expect(await row.find({ type: 'Text', text: /^\+2$/ })).toBeUndefined()
+  await row.unmount()
+})
+
 const USAGE = {
   startedAt: 0,
   context: { window: 1000000, tokens: 102400, percent: 10 },
@@ -190,8 +226,7 @@ function wire(
     value: { ...settings(typeof baseUrl === 'function' ? baseUrl() : baseUrl), modelSettings: readModelSettings() },
   }))
   on('ui.render', (_: any, e: any) => {
-    const { Text } = $.ui.resolve(e)
-    return <Text>engine</Text>
+    return { type: 'Text', children: ['engine'] }
   })
   const clock = mock.clock(on)
   mock.env(on, env)

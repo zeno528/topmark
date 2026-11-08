@@ -1,5 +1,7 @@
 # session-hud
 
+English | [中文](README.zh.md)
+
 A mod for Claude Code. It draws a one-line heads-up display above the prompt
 and a `/hud` pane, so you can see how much context you have left, which model
 is in use and which branch you are on without
@@ -44,6 +46,12 @@ Zero counts stay visible so undoing all changes can animate too. Opening a view
 shows the current values without replaying earlier changes. Desktop respects
 the system's reduced-motion preference; other surfaces, or a failed terminal
 counter, show plain numbers.
+
+Each finished `Edit` / `Write` row in the transcript also carries that edit's
+own `+added -removed`, counted from the tool's structured patch; a `Write` that
+creates a file counts the file's content lines. Running, expanded, staged,
+errored or interrupted rows, and rows without a usable patch, keep Claude
+Code's original rendering.
 
 The second row is the active provider's own usage, coloured when it runs low.
 It follows the config: switch the profile that rewrites `settings.json` and the
