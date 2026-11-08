@@ -1,8 +1,8 @@
 # session-hud
 
 A mod for Claude Code. It draws a one-line heads-up display above the prompt
-and a `/hud` pane, so you can see how much context you have left, what the
-session has cost, which model is in use and which branch you are on without
+and a `/hud` pane, so you can see how much context you have left, which model
+is in use and which branch you are on without
 leaving the terminal. A `/quota` command queries the provider's own usage API.
 
 ## What it shows
@@ -10,39 +10,64 @@ leaving the terminal. A `/quota` command queries the provider's own usage API.
 Above the prompt, two rows behind a left accent bar:
 
 ```
-▎ctx 42%   84k/200k   $0.31   MiniMax-M3.1-Flash · max   feature/x*   +16 -3
-▎DeepSeek 余额 ¥5.57 (充值 ¥5.57 / 赠金 ¥0.00)
+▎ctx 42% 84k/200k │ MiniMax-M3.1-Flash · max │ feature/x* +16 -3
+▎MiniMax 5小时 78% (30m) · 每周 53% (15h) │ 📁 ~/project
 ```
 
 - `ctx` — the context window's fill, green under 60%, yellow to 85%, red above.
-- `$` — what the session has cost so far.
+- `预估 ¥0.02` — the current session's DeepSeek model token cost, rounded only
+  for display. Each new session starts at zero; a resumed session restores its
+  recorded total. Other providers do not show a cost. Search/Fetch charges are
+  excluded, and the provider row separately shows the account balance.
+- The estimate uses DeepSeek's published Flash and Pro rates, Beijing peak
+  hours and statutory holidays for 2026–2027. Dates outside that range, calls
+  crossing a peak boundary, missing usage, and sessions first seen after work
+  has already started are marked `预估不完整`. Rates and holidays need updating
+  when the official rules change; this figure is not the official bill.
 - the model in use and the reasoning effort level, coloured by level the way
   Claude Code does: `low` yellow, `medium` green, `high` blue, `xhigh` light
   purple, `max` deep purple.
 - the branch, with `*` when the working tree has uncommitted changes.
 - `+16 -3` — lines added and removed in the working tree, green and red, as
-  `git diff --numstat` counts them. It refreshes when a turn ends.
-- `↻ +5 -2` — the same counts for the current round alone: one round is one
-  user request through the answer that ends it, and the figures start over the
-  moment the next round begins. A subagent's work counts into the round around
-  it.
+  Git counts them: tracked files are compared with `HEAD` (including staged
+  changes), and non-ignored untracked files are counted as new files. Binary
+  files contribute no line counts. It refreshes after every tool call and
+  every 2 seconds throughout the session, including during long commands,
+  subagent work, and edits from another session. Only changed figures request
+  a redraw. A changed line counts as one removed line and one added line.
+  Polling resumes after a hot reload without waiting for the next turn.
+
+Diff counters animate for 300 ms when their values change: digits slide up or
+down in Desktop, and count towards the new value in the terminal. A new value
+replaces an unfinished animation; there is no queue and no extra Git polling.
+Zero counts stay visible so undoing all changes can animate too. Opening a view
+shows the current values without replaying earlier changes. Desktop respects
+the system's reduced-motion preference; other surfaces, or a failed terminal
+counter, show plain numbers.
 
 The second row is the active provider's own usage, coloured when it runs low.
 It follows the config: switch the profile that rewrites `settings.json` and the
 row switches with it, within one turn or one 30-second tick.
 
 The `/hud` pane shows the same figures in full, plus the session's turn count,
-tool call count, uptime, rate-limit windows, and the round's own diff on its
-`turn` row beside the working tree's on `diff`.
+tool call count, uptime, rate-limit windows, and the working tree's diff on
+its `diff` row.
 
 The model and effort come from the `turn.step` event, so they are the ones the
 actual request used — after any silent downgrade the engine applies for the
 model. Before the first turn of a session, and again after any command
-settles, they come from the session's own model and the effort the settings
-hold for it: effort is keyed per model (`modelSettings.<model>.effortLevel` in
-the merged settings), with `CLAUDE_CODE_EFFORT_LEVEL` as the session-wide
-fallback. A switch — `/model` above all — therefore shows up at once instead
-of at the next turn's first chunk.
+settles, they are read in the engine's own order (checked against 2.1.310):
+`CLAUDE_CODE_EFFORT_LEVEL` first, since it outranks the settings, then
+`modelSettings.<model>.effortLevel`, then the top-level `effortLevel`, then
+`high` — the default the engine sends for a model that takes an effort. So the
+band shows a level from the first frame, and a switch — `/model` above all —
+shows up at once instead of at the next turn's first chunk. `max` is
+session-only in 2.1.310 and is never saved in settings: the HUD keeps it from
+the `/effort` or `/model` confirmation in the session transcript, re-read on
+render after the panel closes, until another confirmed level or `auto`
+replaces it. Panel commands return only a run reference, without output text. A model that takes
+no effort at all (`claude-3-*`, `sonnet-4-5`, …) reads `high` until its first
+turn reports none.
 
 ## Provider usage
 

@@ -1,4 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
+import { deepseekCost } from '../hooks/deepseek-cost'
 
 const BAND = {
   plugin: 'session-hud',
@@ -30,6 +31,7 @@ const PANE = {
 const USAGE = {
   startedAt: 0,
   context: { window: 1000000, tokens: 102400, percent: 10 },
+  cost: { usd: 9.39 },
   rateLimits: [],
 }
 
@@ -66,38 +68,136 @@ const BODIES: Record<string, unknown> = {
   },
 }
 
+const gitResult = (argv: readonly string[], numstat: string, status = '## main\n') => ({
+  exitCode: 0, stderr: '', isStdoutTruncated: false, isStderrTruncated: false,
+  stdout: argv.includes('rev-parse') ? '/repo\n' : argv.includes('ls-files') ? '' : argv.includes('--numstat') ? numstat : status,
+})
+
 const settings = (baseUrl: string, token = 'k') => ({
   env: { ANTHROPIC_BASE_URL: baseUrl, ANTHROPIC_AUTH_TOKEN: token },
+})
+
+test('DeepSeek prices peak, off-peak, statutory holidays and model aliases', () => {
+  const usage = { model: 'deepseek-flash', input_tokens: 1_000_000, cache_read_input_tokens: 1_000_000, cache_creation_input_tokens: 0, output_tokens: 1_000_000 }
+  const cost = (time: string, model = usage.model) => deepseekCost({ ...usage, model }, Date.parse(time), Date.parse(time))
+  expect(cost('2026-11-09T02:00:00Z')).toBe(10.04)
+  expect(cost('2026-11-09T04:00:00Z')).toBe(5.02)
+  expect(cost('2027-02-05T02:00:00Z')).toBe(5.02)
+  expect(cost('2026-11-09T02:00:00Z', 'claude-opus-4-6')).toBe(36.3)
+  expect(cost('2028-01-03T02:00:00Z')).toBeNull()
+  expect(deepseekCost(usage, Date.parse('2026-11-09T03:59:00Z'), Date.parse('2026-11-09T04:01:00Z'))).toBeNull()
+})
+
+test('DeepSeek costs add per request and start at zero for a new session', async ($, on) => {
+  const clock = wire($, on, 'https://api.deepseek.com/anthropic')
+  mock.store(on)
+  let sessionId = 'cost-test-one'
+  on('session.id', () => ({ value: sessionId }))
+  on('turn.step', async function* (_: any, e: any) {
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: {
+      model: 'deepseek-flash', input_tokens: 1_000, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 1_000,
+    } }
+  })
+  await clock.set(Date.parse('2026-11-09T02:00:00Z'))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await band.find({ type: 'Text', text: /^预估 ¥0\.00$/ }))?.text).toBeDefined()
+  for (let index = 0; index < 2; index++) {
+    const stream = $.turn.step({ turnId: 't', index, model: 'deepseek-flash', messageCount: 1 })
+    while (!(await stream.next()).done) {}
+  }
+  await clock.settle()
+  expect((await band.find({ type: 'Text', text: /^预估 ¥0\.02$/ }))?.text).toBeDefined()
+  sessionId = 'cost-test-two'
+  await band.redraw()
+  expect((await band.find({ type: 'Text', text: /^预估 ¥0\.00$/ }))?.text).toBeDefined()
+  sessionId = 'cost-test-one'
+  await band.redraw()
+  expect((await band.find({ type: 'Text', text: /^预估 ¥0\.02$/ }))?.text).toBeDefined()
+  await band.unmount()
+})
+
+test('a resumed DeepSeek session restores its saved estimate', async ($, on) => {
+  const clock = wire($, on, 'https://api.deepseek.com/anthropic')
+  mock.store(on, { 'deepseek-cost:cost-test-resumed': { amount: 0.126, partial: false } })
+  on('session.id', () => ({ value: 'cost-test-resumed' }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await band.find({ type: 'Text', text: /^预估 ¥0\.13$/ }))?.text).toBeDefined()
+  await band.unmount()
+})
+
+test('a session first observed after previous replies marks its estimate incomplete', async ($, on) => {
+  const clock = wire($, on, 'https://api.deepseek.com/anthropic', undefined, undefined, undefined, undefined,
+    () => [{ role: 'assistant', text: 'earlier', toolUses: [] }] as any)
+  mock.store(on)
+  on('session.id', () => ({ value: 'cost-test-old' }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await band.find({ type: 'Text', text: /^预估不完整 ¥0\.00$/ }))?.text).toBeDefined()
+  await band.unmount()
+})
+
+test('a DeepSeek request without usage marks the estimate incomplete', async ($, on) => {
+  const clock = wire($, on, 'https://api.deepseek.com/anthropic')
+  mock.store(on)
+  on('session.id', () => ({ value: 'cost-test-missing-usage' }))
+  on('turn.step', async function* (_: any, e: any) {
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: null, usage: null }
+  })
+  await clock.set(Date.parse('2026-11-09T02:00:00Z'))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  const stream = $.turn.step({ turnId: 't', index: 0, model: 'deepseek-flash', messageCount: 1 })
+  while (!(await stream.next()).done) {}
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await band.find({ type: 'Text', text: /^预估不完整 ¥0\.00$/ }))?.text).toBeDefined()
+  await band.unmount()
+})
+
+test('other providers do not show a model cost', async ($, on) => {
+  const clock = wire($, on, 'https://open.bigmodel.cn/api/anthropic')
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect(await band.find({ type: 'Text', text: /预估.*¥/ })).toBeUndefined()
+  await band.unmount()
 })
 
 // The world beneath the plugin: no session, no tool, no network.
 function wire(
   $: any,
   on: any,
-  baseUrl: string,
-  onFetch?: (url: string) => void,
+  baseUrl: string | (() => string),
+  onFetch?: (url: string) => void | Promise<void>,
   readModel: () => string = () => 'deepseek-flash[1M]',
   readModelSettings: () => Record<string, unknown> = () => ({}),
+  env: Record<string, string> = { CLAUDE_CODE_EFFORT_LEVEL: 'max' },
+  readMessages: () => { role: 'user'; text: string; toolUses: [] }[] = () => [],
 ) {
   on('command.register', () => ({ value: {} }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('session.start', (_, e: any) => ({ cwd: e.cwd }))
   on('session.usage', () => ({ value: USAGE }))
   on('session.model', () => ({ value: readModel() }))
+  on('session.messages', () => ({ value: readMessages() }))
   // A keyed read is the whole object read, projected by the kit — so the mock
   // always answers the full merge, modelSettings included.
   on('settings.read', () => ({
-    value: { ...settings(baseUrl), modelSettings: readModelSettings() },
+    value: { ...settings(typeof baseUrl === 'function' ? baseUrl() : baseUrl), modelSettings: readModelSettings() },
   }))
   on('ui.render', (_: any, e: any) => {
     const { Text } = $.ui.resolve(e)
     return <Text>engine</Text>
   })
-  mock.clock(on)
-  mock.env(on, { CLAUDE_CODE_EFFORT_LEVEL: 'max' })
-  on('http.fetch', (_: any, e: any) => {
+  const clock = mock.clock(on)
+  mock.env(on, env)
+  on('http.fetch', async (_: any, e: any) => {
     const url = String(e.url)
-    onFetch?.(url)
+    await onFetch?.(url)
     const body = url.includes('minimax')
       ? BODIES.minimax
       : url.includes('deepseek')
@@ -105,6 +205,7 @@ function wire(
         : BODIES.bigmodel
     return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(body) } }
   })
+  return clock
 }
 
 test('the band and the pane draw on every surface', async ($, on) => {
@@ -116,12 +217,14 @@ test('the band and the pane draw on every surface', async ($, on) => {
     // The session row: gauge + percent + tokens.
     expect((await band.find({ type: 'Text', text: /10%/ }))?.text).toBeDefined()
     expect((await band.find({ type: 'Text', text: /102\.4k\/1M/ }))?.text).toBeDefined()
+    expect(await band.find({ type: 'Text', text: /\$9\.39/ })).toBeUndefined()
     // The effort level carries Claude Code's own colour for it.
     expect((await band.find({ type: 'Text', text: /^max$/ }))?.props.color).toBe('magenta')
     await band.unmount()
 
     const pane = await $.ui.mount({ ...PANE, surface })
     expect((await pane.find({ type: 'Text', text: /context/ }))?.text).toBeDefined()
+    expect(await pane.find({ type: 'Text', text: /^cost\s*$/ })).toBeUndefined()
     await pane.unmount()
   }
 })
@@ -154,21 +257,28 @@ test('the current config decides which provider is queried', async ($, on) => {
   expect(asked).toEqual(['https://api.deepseek.com/user/balance'])
 })
 
+test('a provider switch during a request discards the old answer', async ($, on) => {
+  let baseUrl = 'https://api.minimax.cn/anthropic'
+  const clock = wire($, on, () => baseUrl, async url => {
+    if (url.includes('minimax')) await clock.sleep(1_000)
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  baseUrl = 'https://api.deepseek.com/anthropic'
+  const pending = $.command.run({ command: 'quota', args: '' })
+  await clock.advance(1_000)
+  expect((await pending).text).toContain('DeepSeek: 余额 ¥5.57')
+})
+
 test('the band shows the working tree diff', async ($, on) => {
   wire($, on, 'https://api.deepseek.com/anthropic')
-  on('process.run', (_: any, e: any) => {
-    const argv = e.argv as string[]
-    const stdout = argv.includes('--numstat')
-      ? '12\t3\tsrc/a.ts\n4\t0\tsrc/b.ts\n' // 16 added, 3 removed
-      : '## main...origin/main\n M src/a.ts\n'
-    return { value: { exitCode: 0, stdout, stderr: '' } }
-  })
+  on('process.run', (_: any, e: any) => ({ value: gitResult(e.argv, '12\t3\tsrc/a.ts\n4\t0\tsrc/b.ts\n', '## main...origin/main\n M src/a.ts\n') }))
 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 
   const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect((await band.find({ type: 'Text', text: /^\+16$/ }))?.text).toBeDefined()
-  expect((await band.find({ type: 'Text', text: /^-3$/ }))?.text).toBeDefined()
+  expect((await band.find({ in: 'diff-totalAdded', type: 'Text', text: /^\+16$/ }))?.text).toBeDefined()
+  expect((await band.find({ in: 'diff-totalRemoved', type: 'Text', text: /^-3$/ }))?.text).toBeDefined()
   await band.unmount()
 })
 
@@ -199,6 +309,7 @@ test('the effort field follows a mid-session switch at once', async ($, on) => {
     undefined,
     () => current,
     () => ({ 'glm-4.7': { effortLevel } }),
+    {},
   )
   on('command.run', (_: any, e: any) => ({ text: '' }))
 
@@ -206,7 +317,7 @@ test('the effort field follows a mid-session switch at once', async ($, on) => {
 
   // The switch lands in the settings' modelSettings, keyed without the [1M]
   // suffix the session's model id carries; the band must show the new level
-  // without a turn running first, and it outranks the env var's 'max'.
+  // without a turn running first.
   current = 'glm-4.7[1M]'
   effortLevel = 'xhigh'
   await $.command.run({ command: 'model', args: current })
@@ -218,44 +329,293 @@ test('the effort field follows a mid-session switch at once', async ($, on) => {
   await band.unmount()
 })
 
-test('the round diff clears when a new round begins', async ($, on) => {
-  wire($, on, 'https://api.deepseek.com/anthropic')
-  let numstat = '0\t0\tsrc/a.ts\n'
+test('the band shows the built-in effort before the first turn', async ($, on) => {
+  // Nothing sets a level: the engine sends its own default, `high`, from the
+  // first request, so the band shows it from the first frame.
+  wire($, on, 'https://api.deepseek.com/anthropic', undefined, undefined, undefined, {})
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const level = await band.find({ type: 'Text', text: /^high$/ })
+  expect(level?.text).toBeDefined()
+  expect(level?.props.color).toBe('blue')
+  await band.unmount()
+})
+
+test('the effort env var outranks the per-model setting, as in the engine', async ($, on) => {
+  wire(
+    $,
+    on,
+    'https://api.deepseek.com/anthropic',
+    undefined,
+    () => 'deepseek-flash[1M]',
+    () => ({ 'deepseek-flash': { effortLevel: 'xhigh' } }),
+  )
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await band.find({ type: 'Text', text: /^max$/ }))?.props.color).toBe('magenta')
+  expect(await band.find({ type: 'Text', text: /^xhigh$/ })).toBeUndefined()
+  await band.unmount()
+})
+
+test('diff refreshes during tools and keeps following external edits after completion', async ($, on) => {
+  const clock = wire($, on, 'https://api.deepseek.com/anthropic')
+  let numstat = '7\t2\tsrc/a.ts\n'
+  let reads = 0
   on('process.run', (_: any, e: any) => {
-    const argv = e.argv as string[]
-    const stdout = argv.includes('--numstat') ? numstat : '## main...origin/main\n'
-    return { value: { exitCode: 0, stdout, stderr: '' } }
+    if (e.argv.includes('--numstat')) reads += 1
+    return { value: gitResult(e.argv, numstat) }
   })
   on('turn.start', (_: any, e: any) => ({ turnId: e.turnId }))
   on('turn.complete', (_: any, e: any) => ({ text: e.answer }))
+  on('tool.call', async () => {
+    await clock.sleep(5_000)
+    numstat = '23\t6\tsrc/a.ts\n'
+    return { result: {}, text: 'done' }
+  })
 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.turn.start({ text: 'work', turnId: 't1' })
+  const band = await $.ui.mount({ ...BAND, props: { ...BAND.props, isWorking: true }, surface: 'terminal' })
+  const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const running = $.tool.call({ tool: 'Bash', command: 'work' })
+  await clock.settle()
 
-  // Round 1: 16 added and 3 removed land during the round.
-  await $.turn.start({ text: 'round 1', turnId: 't1' })
-  numstat = '12\t3\tsrc/a.ts\n4\t0\tsrc/b.ts\n'
-  await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't1' })
+  // Files change before the long-running tool has returned.
+  numstat = '19\t5\tsrc/a.ts\n'
+  await clock.advance(2_000)
+  for (const view of [band, pane]) {
+    await view.advance(300)
+    expect((await view.find({ in: 'diff-totalAdded', type: 'Text', text: /^\+19$/ }))?.text).toBeDefined()
+    expect((await view.find({ in: 'diff-totalRemoved', type: 'Text', text: /^-5$/ }))?.text).toBeDefined()
+  }
 
-  const band1 = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect((await band1.find({ type: 'Text', text: /^\+16$/ }))?.text).toBeDefined()
-  expect((await band1.find({ type: 'Text', text: /^↻$/ }))?.text).toBeDefined()
-  await band1.unmount()
+  // A subagent's work lands in the same tree: the totals follow it.
+  await $.turn.start({ text: 'child', turnId: 'child', agentId: 'child' })
+  await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, reason: 'answer', turnId: 'child', agentId: 'child' })
+  numstat = '20\t5\tsrc/a.ts\n'
+  await clock.advance(2_000)
+  await band.advance(300)
+  expect((await band.find({ in: 'diff-totalAdded', type: 'Text', text: /^\+20$/ }))?.text).toBeDefined()
 
-  // Round 2 begins: the round diff is cleared before any new work lands.
-  await $.turn.start({ text: 'round 2', turnId: 't2' })
-  const mid = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect(await mid.find({ type: 'Text', text: /^↻$/ })).toBeUndefined()
-  await mid.unmount()
+  // The tool finishes between polling ticks and refreshes immediately.
+  await clock.advance(1_000)
+  await running
+  await band.advance(300)
+  expect((await band.find({ in: 'diff-totalAdded', type: 'Text', text: /^\+23$/ }))?.text).toBeDefined()
 
-  // 5 more lines added and 1 more removed: tree 21/4, this round alone 5/1.
-  numstat = '17\t4\tsrc/a.ts\n4\t0\tsrc/b.ts\n'
-  await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't2' })
+  await $.turn.complete({ answer: 'done', durationMs: 5_000, isAborted: false, reason: 'answer', turnId: 't1' })
+  await band.redraw({ ...BAND.props, isWorking: false })
+  numstat = '24\t6\tsrc/a.ts\n'
+  await clock.advance(2_000)
+  await band.advance(300)
+  expect((await band.find({ in: 'diff-totalAdded', type: 'Text' }))?.text).toBe('+24')
+  expect((await band.find({ in: 'diff-totalRemoved', type: 'Text' }))?.text).toBe('-6')
+  await band.unmount()
+  await pane.unmount()
+})
 
-  const band2 = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect((await band2.find({ type: 'Text', text: /^\+21$/ }))?.text).toBeDefined()
-  expect((await band2.find({ type: 'Text', text: /^\+5$/ }))?.text).toBeDefined()
-  expect((await band2.find({ type: 'Text', text: /^-1$/ }))?.text).toBeDefined()
-  await band2.unmount()
+test('new files refresh while the session runs and staging never double counts them', async ($, on) => {
+  const clock = wire($, on, 'https://api.deepseek.com/anthropic')
+  let newLines = 3
+  let staged = false
+  on('process.run', (_: any, e: any) => {
+    const argv = e.argv as string[]
+    const result = gitResult(argv, '')
+    if (!argv.includes('rev-parse')) expect(e.init.cwd).toBe('/repo')
+    if (argv.includes('ls-files')) {
+      result.stdout = `${staged ? '' : 'new file.ts\0'}new\nline.ts\0image.bin\0`
+    } else if (argv.includes('--no-index')) {
+      const path = argv[argv.length - 1]
+      result.exitCode = 1 // Git's normal result when new lines were found.
+      result.stdout = path === 'image.bin' ? '-\t-\timage.bin\n' :
+        `${path === 'new file.ts' ? newLines : 5}\t0\tnew-file\n`
+    } else if (argv.includes('--numstat')) {
+      expect(argv).toContain('HEAD')
+      result.stdout = `4\t2\ttracked.ts\n${staged ? `${newLines}\t0\tnew file.ts\n` : ''}`
+    }
+    return { value: result }
+  })
+  await $.session.start({ cwd: '/repo/subdir', surface: 'terminal', isInteractive: true })
+  // A reload has no turn.start; the UI's working flag may still read false.
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await band.find({ in: 'diff-totalAdded', type: 'Text' }))?.text).toBe('+12')
+  newLines = 7
+  await clock.advance(2_000)
+  await band.advance(300)
+  expect((await band.find({ in: 'diff-totalAdded', type: 'Text' }))?.text).toBe('+16')
+  expect((await band.find({ in: 'diff-totalRemoved', type: 'Text' }))?.text).toBe('-2')
+  staged = true
+  await clock.advance(2_000)
+  await band.advance(300)
+  expect((await band.find({ in: 'diff-totalAdded', type: 'Text' }))?.text).toBe('+16')
+  await band.redraw({ ...BAND.props, isWorking: false })
+  await band.unmount()
+})
+
+test('a repository before its first commit counts both staged and untracked text', async ($, on) => {
+  wire($, on, 'https://api.deepseek.com/anthropic')
+  on('process.run', (_: any, e: any) => {
+    const argv = e.argv as string[]
+    const result = gitResult(argv, '')
+    if (argv.includes('HEAD')) result.exitCode = 128
+    else if (argv.includes('status')) result.stdout = '## No commits yet on main\n'
+    else if (argv.includes('ls-files')) {
+      result.stdout = argv.includes('--cached') ? 'staged.ts\0new.ts\0new.ts\0' : 'new.ts\0'
+    } else if (argv.includes('--no-index')) {
+      result.exitCode = 1
+      result.stdout = `${argv[argv.length - 1] === 'staged.ts' ? 2 : 3}\t0\tfile\n`
+    }
+    return { value: result }
+  })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await band.find({ in: 'diff-totalAdded', type: 'Text' }))?.text).toBe('+5')
+  await band.unmount()
+})
+
+test('a failed or truncated git diff is not reported as a clean repository', async ($, on) => {
+  wire($, on, 'https://api.deepseek.com/anthropic')
+  on('process.run', (_: any, e: any) => {
+    const result = gitResult(e.argv, '10\t2\tfile\n')
+    if (e.argv.includes('--numstat')) result.isStdoutTruncated = true
+    return { value: result }
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect(await band.find({ type: 'Text', text: /^main/ })).toBeUndefined()
+  await band.unmount()
+})
+
+test('a recreated file replaces its staged deletion in the net diff', async ($, on) => {
+  wire($, on, 'https://api.deepseek.com/anthropic')
+  on('process.run', (_: any, e: any) => {
+    const argv = e.argv as string[]
+    const result = gitResult(argv, '')
+    if (argv[0] === 'sh') result.stdout = '0\t0\ta\n'
+    else if (argv.includes('ls-files')) result.stdout = 'a\0'
+    else if (argv.includes('--diff-filter=D')) result.stdout = 'a\0'
+    else if (argv.includes('--numstat')) result.stdout = '0\t2\ta\n'
+    return { value: result }
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await band.find({ in: 'diff-totalAdded', type: 'Text' }))?.text).toBe('+0')
+  expect((await band.find({ in: 'diff-totalRemoved', type: 'Text' }))?.text).toBe('-0')
+  await band.unmount()
+})
+
+test('a failed tool still refreshes changes it made', async ($, on) => {
+  wire($, on, 'https://api.deepseek.com/anthropic')
+  let numstat = ''
+  on('process.run', (_: any, e: any) => ({ value: gitResult(e.argv, numstat) }))
+  on('tool.call', () => {
+    numstat = '8\t1\tsrc/a.ts\n'
+    throw new Error('tool failed after writing')
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  try {
+    await $.tool.call({ tool: 'Bash', command: 'work' })
+  } catch {}
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await band.find({ in: 'diff-totalAdded', type: 'Text', text: /^\+8$/ }))?.text).toBeDefined()
+  await band.unmount()
+})
+
+test('a slow git refresh does not hold up a completed tool', async ($, on) => {
+  const clock = wire($, on, 'https://api.deepseek.com/anthropic')
+  let slow = false
+  on('process.run', async (_: any, e: any) => {
+    if (slow) await clock.sleep(1_000)
+    return { value: gitResult(e.argv, '') }
+  })
+  on('tool.call', () => ({ result: {}, text: 'done' }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  slow = true
+  const result = await $.tool.call({ tool: 'Bash', command: 'work' })
+  expect(result.text).toBe('done')
+  slow = false
+  await clock.advance(1_000)
+})
+
+test('terminal counters animate and retarget from the visible value', async ($, on) => {
+  const clock = wire($, on, 'https://api.deepseek.com/anthropic')
+  let count = 0
+  let reads = 0
+  on('process.run', (_: any, e: any) => {
+    reads += 1
+    return { value: gitResult(e.argv, `${count}\t0\ta.ts\n`) }
+  })
+  on('tool.call', () => ({ result: {}, text: 'done' }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const shown = async () => Number((await band.find({ in: 'diff-totalAdded', type: 'Text' }))?.text)
+  expect(await shown()).toBe(0)
+
+  count = 100
+  await $.tool.call({ tool: 'Bash', command: 'work' })
+  await clock.settle()
+  expect(await shown()).toBe(0)
+  const afterRead = reads
+  await band.advance(150)
+  const middle = await shown()
+  expect(middle).toBeGreaterThan(0)
+  expect(middle).toBeLessThan(100)
+  expect(reads).toBe(afterRead)
+
+  // Reverse direction before the first animation has finished.
+  count = 10
+  await $.tool.call({ tool: 'Bash', command: 'work' })
+  await clock.settle()
+  expect(await shown()).toBe(middle)
+  await band.advance(300)
+  expect(await shown()).toBe(10)
+  await band.advance(900)
+  expect(await shown()).toBe(10)
+
+  // Undoing everything counts back down to zero.
+  count = 0
+  await $.tool.call({ tool: 'Bash', command: 'undo' })
+  await clock.settle()
+  await band.advance(300)
+  expect(await shown()).toBe(0)
+  await band.unmount()
+})
+
+test('desktop digits roll only on changes, respect reduced motion, and settle on zero', async ($, on) => {
+  const clock = wire($, on, 'https://api.deepseek.com/anthropic')
+  let count = 9
+  on('process.run', (_: any, e: any) => ({ value: gitResult(e.argv, `${count}\t0\ta.ts\n`) }))
+  on('tool.call', () => ({ result: {}, text: 'done' }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  const digit = () => band.find({ type: 'Svg' })
+  expect(String((await digit())?.props.source)).not.toContain('animateTransform')
+
+  count = 10
+  await $.tool.call({ tool: 'Bash', command: 'work' })
+  const changed = (await digit())!
+  expect(changed.props.alt).toBe('+10')
+  expect(changed.props.isInteractive).toBe(true)
+  expect(String(changed.props.source)).toContain('animateTransform')
+  expect(String(changed.props.source)).toContain('prefers-reduced-motion:reduce')
+  await band.redraw()
+  expect((await digit())?.props.source).toBe(changed.props.source)
+
+  await clock.advance(300)
+  await band.redraw()
+  expect(String((await digit())?.props.source)).not.toContain('animateTransform')
+  count = 0
+  await $.tool.call({ tool: 'Bash', command: 'undo' })
+  expect((await digit())?.props.alt).toBe('+0')
+  expect(String((await digit())?.props.source)).toContain('to="0 20"')
+  await band.unmount()
+
+  // A newly opened pane shows the current value, without replaying old changes.
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(String((await pane.find({ type: 'Svg' }))?.props.source)).not.toContain('animateTransform')
+  await pane.unmount()
 })
 
 test('Zhipu shows a capitalised level and no run count', async ($, on) => {
@@ -281,3 +641,46 @@ test('the band shows the active provider usage', async ($, on) => {
   expect((await band.find({ type: 'Text', text: /^余额 $/ }))?.props.color).toBeUndefined()
   await band.unmount()
 })
+
+for (const command of ['effort', 'model']) {
+  test(`${command}: session-only max refreshes and survives unrelated commands`, async ($, on) => {
+    let effortLevel = 'high'
+    let output = ''
+    const messages: { role: 'user'; text: string; toolUses: [] }[] = []
+    wire($, on, 'https://api.deepseek.com/anthropic', undefined, undefined,
+      () => ({ 'deepseek-flash': { effortLevel } }), {}, () => messages)
+    // Real panel commands return a ref, without text; the transcript lands later.
+    on('command.run', () => ({ ref: 1 }))
+    on('turn.complete', (_: any, e: any) => ({ text: e.answer }))
+    await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+    await $.turn.complete({ answer: '你好', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't1' })
+
+    for (const nextLevel of ['max', 'low', 'max', 'medium', 'max', 'high', 'max', 'xhigh', 'max', 'auto']) {
+      // The engine never persists max; its settings keep the previous level.
+      if (nextLevel !== 'max') effortLevel = nextLevel === 'auto' ? 'high' : nextLevel
+      output = nextLevel === 'auto'
+        ? 'Effort level set to auto'
+        : command === 'effort'
+          ? `Set effort level to ${nextLevel} (this session only): description`
+          : `Set model to deepseek-flash with ${nextLevel} effort`
+      await $.command.run({ command, args: '' })
+      messages.push(
+        { role: 'user', text: `<command-name>/${command}</command-name>`, toolUses: [] },
+        { role: 'user', text: `<local-command-stdout>${output}</local-command-stdout>`, toolUses: [] },
+      )
+      const immediate = await $.ui.mount({ ...BAND, surface: 'terminal' })
+      const expected = nextLevel === 'auto' ? 'high' : nextLevel
+      expect((await immediate.find({ type: 'Text', text: new RegExp(`^${expected}$`) }))?.text).toBeDefined()
+      await immediate.unmount()
+      output = ''
+      await $.command.run({ command: 'status', args: '' })
+
+      for (const view of [BAND, PANE]) {
+        const mounted = await $.ui.mount({ ...view, surface: 'terminal' })
+        const expected = nextLevel === 'auto' ? 'high' : nextLevel
+        expect((await mounted.find({ type: 'Text', text: new RegExp(`^${expected}$`) }))?.text).toBeDefined()
+        await mounted.unmount()
+      }
+    }
+  })
+}

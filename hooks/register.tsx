@@ -1,10 +1,13 @@
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, Register, RenderInput } from 'claude-code'
+import { DIFF_DURATION, rollingSvg, tween } from './diff-counter'
+import { deepseekCost } from './deepseek-cost'
 
 const PANE = 'hud'
 const QUOTA_TTL_MS = 60_000
 const QUOTA_TICK_MS = 30_000
+const GIT_TICK_MS = 2_000
 
-type Tone = 'ok' | 'warn' | 'bad' | 'muted'
+type Tone = 'ok' | 'warn' | 'bad'
 
 // One run of quota text. Only the figures carry a tone; the words around them
 // stay plain or dim, so the colour marks the number and nothing else.
@@ -48,27 +51,82 @@ type ZhipuBody = {
 }
 
 let branch: string | null = null
+let cwd = ''
 let dirty = false
 let added = 0
 let removed = 0
-// The tree as the round began (its `turn.start`); the round's own diff is
-// today's totals against this baseline, cleared when the next round begins.
-let baseAdded = 0
-let baseRemoved = 0
-let turnAdded = 0
-let turnRemoved = 0
 let turns = 0
 let tools = 0
 let model = ''
 let effort = ''
+let sessionMax = false
+let effortOutput = ''
+let effortMessagesKey = ''
 
 let quotaProvider = ''
 let quotaText = ''
 let quotaParts: QuotaPart[] = []
 let quotaSig = ''
 let quotaAt = 0
-let quotaBusy = false
+let quotaRefresh: Promise<void> | null = null
 let timer: { cancel: () => void } | null = null
+let gitTimer: { cancel: () => void } | null = null
+let gitRefresh: Promise<void> | null = null
+const diffMotion = new Map<string, { from: number; value: number; at: number }>()
+const failedCounters = new Set<string>()
+type Cost = { amount: number; partial: boolean }
+const costs = new Map<string, Promise<Cost>>()
+let costWrites = Promise.resolve()
+
+async function sessionCost($: EngineInterface) {
+  const id = await $.session.id()
+  let pending = costs.get(id)
+  if (!pending) {
+    pending = (async () => {
+      const saved = await $.store.get(`deepseek-cost:${id}`)
+      if (saved && typeof saved === 'object' && typeof (saved as Cost).amount === 'number' && typeof (saved as Cost).partial === 'boolean') return saved as Cost
+      const messages = await $.session.messages()
+      return { amount: 0, partial: messages.some(message => message.role === 'assistant') }
+    })()
+    costs.set(id, pending)
+  }
+  return { id, cost: await pending }
+}
+
+function saveCost($: EngineInterface, id: string, cost: Cost) {
+  const snapshot = { ...cost }
+  costWrites = costWrites.then(() => $.store.set(`deepseek-cost:${id}`, snapshot)).catch(() => { cost.partial = true })
+}
+
+const costText = (cost: Cost) => `${cost.partial ? '预估不完整' : '预估'} ¥${cost.amount.toFixed(2)}`
+
+function diffCounter($: EngineInterface, e: RenderInput, slot: string, value: number, now: number) {
+  const prefix = slot.endsWith('Added') ? '+' : '-'
+  const color = prefix === '+' ? 'green' : 'red'
+  const key = `diff-${slot}`
+  const address = `${e.surface}:${e.component}:${key}`
+  if (e.surface === 'terminal' && !failedCounters.has(address)) {
+    const { Client } = $.ui.resolve(e)
+    // The counter persists across turns; Git refreshes can raise or lower it.
+    return <Client key={key} module="./diff-counter.tsx" props={{ value, prefix, color }} />
+  }
+  if (e.surface === 'desktop') {
+    const { Svg } = $.ui.resolve(e)
+    let motion = diffMotion.get(address)
+    if (!motion) {
+      motion = { from: value, value, at: now }
+    } else if (motion.value !== value) {
+      motion = { from: tween(motion.from, motion.value, (now - motion.at) / DIFF_DURATION), value, at: now }
+    }
+    diffMotion.set(address, motion)
+    const from = now - motion.at < DIFF_DURATION ? motion.from : value
+    const svg = rollingSvg(from, value, prefix)
+    // The isolated interactive frame enables SVG animation without scripts.
+    return <Svg source={svg.source} width={svg.width} height={20} alt={`${prefix}${value}`} isInteractive />
+  }
+  const { Text } = $.ui.resolve(e)
+  return <Text color={color} tabular>{prefix}{value}</Text>
+}
 
 const k = (n: number) =>
   n >= 1e6 ? `${Math.round(n / 1e5) / 10}M` : n >= 1000 ? `${Math.round(n / 100) / 10}k` : String(n)
@@ -128,15 +186,51 @@ const detectProvider = (baseUrl: string): string => {
   return ''
 }
 
-// Effort lives per model in the merged settings (`modelSettings.<model>`);
-// the CLAUDE_CODE_EFFORT_LEVEL env var is only the session-wide default, so a
-// mid-session switch never lands there. Look the id up whole and suffix-stripped.
+// The level the engine will send, in its own order (checked against 2.1.310):
+// the env var first — it outranks the settings, /effort says so — then the
+// per-model setting, then the top-level one. With none set the engine sends
+// `high`, the default of every model that takes an effort, so the band shows it
+// from the first frame instead of waiting for a turn to report one.
+// shortcut: a no-effort model (`claude-3-*`, `sonnet-4-5`, ...) reads `high`
+// until its first turn sends none; upgrade if the engine exposes applied effort.
 async function readEffort($: EngineInterface, modelId: string): Promise<string> {
+  const env = (await $.env.get('CLAUDE_CODE_EFFORT_LEVEL'))?.toLowerCase() ?? ''
+  // `unset` and `auto` turn the parameter off; they are not levels.
+  if (/^(low|medium|high|xhigh|max)$/.test(env)) return env
+  if (sessionMax) return 'max'
   const ms = (await $.settings.read({ key: 'modelSettings' })) as
     | Record<string, { effortLevel?: string }>
     | undefined
   const byModel = ms?.[modelId] ?? ms?.[shortModel(modelId)]
-  return byModel?.effortLevel ?? (await $.env.get('CLAUDE_CODE_EFFORT_LEVEL')) ?? ''
+  return (
+    byModel?.effortLevel ??
+    ((await $.settings.read({ key: 'effortLevel' })) as string | undefined) ??
+    'high'
+  )
+}
+
+// A panel's confirmation is committed after command.run returns.
+async function refreshCommandEffort($: EngineInterface) {
+  const messages = await $.session.messages()
+  const key = JSON.stringify([messages.length, messages.at(-1)?.text, messages.at(-2)?.text])
+  if (key === effortMessagesKey) return
+  effortMessagesKey = key
+  for (let i = messages.length - 2; i >= 0; i--) {
+    if (messages[i].role !== 'user' || !/^<command-name>\/(effort|model)<\/command-name>/.test(messages[i].text)) continue
+    const output = messages[i + 1]
+    if (output.role !== 'user' || !output.text.startsWith('<local-command-stdout>')) continue
+    // shortcut: parse 2.1.310's confirmation text until a session effort getter exists.
+    const text = output.text.slice('<local-command-stdout>'.length)
+    const confirmed = text.match(/(?:^Set effort level to |^Current effort level: | with |; set to ')(low|medium|high|xhigh|max)(?= \(| effort\b|' instead)/)?.[1]
+    if (!confirmed && !text.startsWith('Effort level set to auto')) continue
+    const key = `${i}:${text}`
+    if (effortOutput !== key) {
+      effortOutput = key
+      sessionMax = confirmed === 'max'
+      effort = confirmed ?? await readEffort($, model)
+    }
+    return
+  }
 }
 
 type Config = { provider: string; baseUrl: string; token: string }
@@ -160,31 +254,76 @@ async function readConfig($: EngineInterface): Promise<Config> {
 // mod's problem, so the band simply leaves the branch out.
 async function readGit($: EngineInterface) {
   try {
-    const [status, diff] = await Promise.all([
-      $.process.run(['git', 'status', '--porcelain', '--branch']),
-      $.process.run(['git', 'diff', '--numstat']),
+    const root = await $.process.run(['git', 'rev-parse', '--show-toplevel'])
+    if (root.exitCode !== 0) throw new Error('not a repository')
+    const gitRoot = root.stdout.trim()
+    const [status, diff, untracked] = await Promise.all([
+      $.process.run(['git', 'status', '--porcelain', '--branch'], { cwd: gitRoot }),
+      $.process.run(['git', 'diff', '--numstat', 'HEAD', '--'], { cwd: gitRoot }),
+      $.process.run(['git', 'ls-files', '--others', '--exclude-standard', '-z'], { cwd: gitRoot }),
     ])
+    if (status.exitCode !== 0 || status.isStdoutTruncated || diff.isStdoutTruncated || untracked.exitCode !== 0 || untracked.isStdoutTruncated) throw new Error('incomplete git output')
     const lines = status.exitCode === 0 ? status.stdout.split('\n') : []
     const head = lines[0] ?? ''
+    if (diff.exitCode !== 0 && !/^## (No commits yet on|Initial commit on) /.test(head)) throw new Error('git diff failed')
     branch = head.startsWith('## ') ? head.slice(3).split('...')[0] : null
     dirty = lines.slice(1).some(l => l.trim().length > 0)
-    // The working tree's tracked changes, the way `git diff --numstat` counts
-    // them: "added<TAB>deleted<TAB>path", with "-" for binary files.
-    added = 0
-    removed = 0
-    if (diff.exitCode === 0) {
-      for (const line of diff.stdout.split('\n')) {
-        const [a, d] = line.split('\t')
-        added += Number(a) || 0
-        removed += Number(d) || 0
+    const stats = diff.exitCode === 0 ? [diff.stdout] : []
+    // Before the first commit every existing file is new, including staged files.
+    const files = diff.exitCode === 0 ? untracked : await $.process.run(
+      ['git', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'], { cwd: gitRoot },
+    )
+    if (files.exitCode !== 0 || files.isStdoutTruncated) throw new Error('incomplete file list')
+    const paths = [...new Set(files.stdout.split('\0').filter(Boolean))]
+    const deleted = paths.length && diff.exitCode === 0
+      ? await $.process.run(['git', 'diff', '--cached', '--name-only', '--diff-filter=D', '-z'], { cwd: gitRoot })
+      : null
+    if (deleted && (deleted.exitCode !== 0 || deleted.isStdoutTruncated)) throw new Error('incomplete deleted file list')
+    const restored = new Set(deleted?.stdout.split('\0').filter(Boolean))
+    let adjustment = 0
+    // Bound subprocess concurrency when a generator creates many new files.
+    for (let i = 0; i < paths.length; i += 4) {
+      const batch = await Promise.all(paths.slice(i, i + 4).map(async path => {
+        if (!restored.has(path)) return $.process.run(['git', 'diff', '--no-index', '--numstat', '--', '/dev/null', path], { cwd: gitRoot })
+        const old = await $.process.run(['git', 'diff', '--numstat', 'HEAD', '--', `:(literal)${path}`], { cwd: gitRoot })
+        if (old.exitCode !== 0 || old.isStdoutTruncated) throw new Error('incomplete deleted file diff')
+        adjustment += Number(old.stdout.split('\t')[1]) || 0
+        return $.process.run(['sh', '-c', 'f=$(mktemp "${TMPDIR:-/tmp}/session-hud.XXXXXX") || exit; trap \'rm -f "$f"\' EXIT; git show "HEAD:$1" > "$f" || exit; git diff --no-index --numstat -- "$f" "$1"', 'session-hud', path], { cwd: gitRoot })
+      }))
+      for (const result of batch) {
+        if ((result.exitCode !== 0 && result.exitCode !== 1) || result.isStdoutTruncated || result.stderr) throw new Error('incomplete file diff')
+        stats.push(result.stdout)
       }
     }
+    let nextAdded = 0
+    let nextRemoved = 0
+    for (const stat of stats) {
+      for (const line of stat.split('\n')) {
+        const [a, d] = line.split('\t')
+        nextAdded += Number(a) || 0
+        nextRemoved += Number(d) || 0
+      }
+    }
+    added = nextAdded
+    removed = nextRemoved - adjustment
   } catch {
     branch = null
     dirty = false
     added = 0
     removed = 0
   }
+}
+
+function refreshGit($: EngineInterface): Promise<void> {
+  // Parallel tools and the timer share one Git read.
+  if (gitRefresh) return gitRefresh
+  gitRefresh = (async () => {
+    const before = [branch, dirty, added, removed]
+    await readGit($)
+    const after = [branch, dirty, added, removed]
+    if (before.some((value, i) => value !== after[i])) $.ui.invalidate('ui.render')
+  })().finally(() => { gitRefresh = null })
+  return gitRefresh
 }
 
 const toneOf = (left: number): Tone => (left <= 10 ? 'bad' : left <= 30 ? 'warn' : 'ok')
@@ -296,43 +435,55 @@ function setQuota(parts: QuotaPart[]) {
 }
 
 async function refreshQuota($: EngineInterface, force: boolean) {
-  if (quotaBusy) return
-  const cfg = await readConfig($)
-  const sig = `${cfg.baseUrl}\u0000${cfg.token}`
-  // Same provider and a fresh answer: nothing to pay for.
-  if (!force && sig === quotaSig && Date.now() - quotaAt < QUOTA_TTL_MS) return
-
-  quotaBusy = true
-  quotaSig = sig
-  quotaProvider = cfg.provider
-  try {
-    if (!cfg.provider) {
-      setQuota([
-        {
-          text: cfg.baseUrl ? `未适配的供应商（${cfg.baseUrl}）` : 'settings.json 未设置 ANTHROPIC_BASE_URL',
-          dim: true,
-        },
-      ])
-    } else if (!cfg.token) {
-      setQuota([{ text: 'settings.json 未设置密钥', dim: true }])
-    } else {
-      setQuota([{ text: '查询中…', dim: true }])
-      $.ui.invalidate('ui.render')
-      const answer =
-        cfg.provider === 'MiniMax'
-          ? await fetchMiniMax($, cfg.token)
-          : cfg.provider === 'DeepSeek'
-            ? await fetchDeepSeek($, cfg.token)
-            : await fetchZhipu($, cfg.token)
-      // A profile switch mid-flight beats this answer; drop it.
-      if (quotaSig !== sig) return
-      setQuota(answer.parts)
-    }
-  } finally {
-    quotaAt = Date.now()
-    quotaBusy = false
-    $.ui.invalidate('ui.render')
+  if (quotaRefresh) {
+    await quotaRefresh
+    return refreshQuota($, false)
   }
+  quotaRefresh = (async () => {
+    const cfg = await readConfig($)
+    const sig = `${cfg.baseUrl}\u0000${cfg.token}`
+    // Same provider and a fresh answer: nothing to pay for.
+    if (!force && sig === quotaSig && Date.now() - quotaAt < QUOTA_TTL_MS) return
+
+    quotaSig = sig
+    quotaProvider = cfg.provider
+    try {
+      if (!cfg.provider) {
+        setQuota([
+          {
+            text: cfg.baseUrl ? `未适配的供应商（${cfg.baseUrl}）` : 'settings.json 未设置 ANTHROPIC_BASE_URL',
+            dim: true,
+          },
+        ])
+      } else if (!cfg.token) {
+        setQuota([{ text: 'settings.json 未设置密钥', dim: true }])
+      } else {
+        setQuota([{ text: '查询中…', dim: true }])
+        $.ui.invalidate('ui.render')
+        const answer =
+          cfg.provider === 'MiniMax'
+            ? await fetchMiniMax($, cfg.token)
+            : cfg.provider === 'DeepSeek'
+              ? await fetchDeepSeek($, cfg.token)
+              : await fetchZhipu($, cfg.token)
+        const current = await readConfig($)
+        if (`${current.baseUrl}\u0000${current.token}` !== sig) {
+          quotaSig = ''
+          return
+        }
+        setQuota(answer.parts)
+      }
+    } finally {
+      quotaAt = Date.now()
+      $.ui.invalidate('ui.render')
+    }
+  })()
+  try {
+    await quotaRefresh
+  } finally {
+    quotaRefresh = null
+  }
+  if (!quotaSig) await refreshQuota($, false)
 }
 
 const quietly = (p: Promise<unknown>) => {
@@ -341,7 +492,17 @@ const quietly = (p: Promise<unknown>) => {
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
+    diffMotion.clear()
+    failedCounters.clear()
+    gitTimer?.cancel()
+    gitTimer = null
     await readGit($)
+    // A reload can happen halfway through a turn, without another turn.start.
+    gitTimer = $.clock.every(GIT_TICK_MS, () => quietly(refreshGit($)))
+    cwd = (await $.session.cwd().catch(() => '')) || ''
+    sessionMax = false
+    effortOutput = ''
+    effortMessagesKey = ''
     model = await $.session.model()
     effort = await readEffort($, model)
     // A taken command name throws; it must not take the rest of the hook down.
@@ -358,6 +519,8 @@ export const register: Register = on => {
   })
 
   on('session.end', ($, e, next) => {
+    gitTimer?.cancel()
+    gitTimer = null
     timer?.cancel()
     timer = null
     return next(e)
@@ -367,25 +530,43 @@ export const register: Register = on => {
   // downgrade for the model. The one form that loads on a streaming event.
   on('turn.step', async function* ($, e, next) {
     model = e.model
-    effort = e.effort ?? effort
-    yield* next(e)
+    // A numeric budget is spelled as it comes; a level is used as-is.
+    effort = e.effort === undefined ? effort : String(e.effort)
+    const config = await readConfig($).catch(() => null)
+    const tracked = config?.provider === 'DeepSeek' ? await sessionCost($).catch(() => null) : null
+    const started = tracked ? await $.clock.now() : 0
+    try {
+      const result = yield* next(e)
+      if (tracked) {
+        const amount = result.usage ? deepseekCost(result.usage, started, await $.clock.now()) : null
+        if (amount === null) tracked.cost.partial = true
+        else tracked.cost.amount += amount
+        saveCost($, tracked.id, tracked.cost)
+        $.ui.invalidate('ui.render')
+      }
+      return result
+    } catch (error) {
+      if (tracked) {
+        tracked.cost.partial = true
+        saveCost($, tracked.id, tracked.cost)
+        $.ui.invalidate('ui.render')
+      }
+      throw error
+    }
   })
 
-  on('tool.call', ($, e, next) => {
+  on('tool.call', async ($, e, next) => {
     tools += 1
-    return next(e)
+    try {
+      return await next(e)
+    } finally {
+      quietly(refreshGit($))
+    }
   })
 
-  // A round of the main loop begins: its diff starts over, baselined against
-  // the tree as it stands now. A subagent's turn belongs to the round around
-  // it, so those starts pass through untouched.
-  on('turn.start', async ($, e, next) => {
-    if (e.agentId === undefined) {
-      turnAdded = 0
-      turnRemoved = 0
-      await readGit($)
-      baseAdded = added
-      baseRemoved = removed
+  on('ui.fault', ($, e, next) => {
+    if (e.element.startsWith('diff-')) {
+      failedCounters.add(`${e.surface}:${e.component}:${e.element}`)
       $.ui.invalidate('ui.render')
     }
     return next(e)
@@ -393,13 +574,7 @@ export const register: Register = on => {
 
   on('turn.complete', async ($, e, next) => {
     turns += 1
-    await readGit($)
-    // The round's own share; clamped at 0, a round that undoes earlier work
-    // owes no negative rows.
-    if (e.agentId === undefined) {
-      turnAdded = Math.max(0, added - baseAdded)
-      turnRemoved = Math.max(0, removed - baseRemoved)
-    }
+    quietly(refreshGit($))
     // Reads the config every turn, so a profile switch shows up at once.
     quietly(refreshQuota($, false))
     $.ui.invalidate('ui.render')
@@ -434,48 +609,62 @@ export const register: Register = on => {
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
     const { Box, Text } = $.ui.resolve(e)
-    const { context, cost } = await $.session.usage()
+    if (!e.props.isWorking) await refreshCommandEffort($)
+    const { context } = await $.session.usage()
     const pct = Math.round(context.percent ?? 0)
     const color = levelColor(pct)
+    const now = await $.clock.now()
+    const cost = quotaProvider === 'DeepSeek' ? await sessionCost($).catch(() => null) : null
     return (
       <Box flexDirection="column" borderStyle="quote" borderColor={color}>
-        <Box flexDirection="row" columnGap={2}>
-          <Text dimColor>ctx</Text>
-          <Text color={color} tabular>{pct}%</Text>
-          <Text dimColor tabular>{k(context.tokens ?? 0)}/{k(context.window)}</Text>
-          {cost ? <Text dimColor tabular>${cost.usd.toFixed(2)}</Text> : null}
+        <Box flexDirection="row" columnGap={1}>
+          <Box flexDirection="row" columnGap={1}>
+            <Text dimColor>ctx</Text>
+            <Text color={color} tabular>{pct}%</Text>
+            <Text dimColor tabular>{k(context.tokens ?? 0)}/{k(context.window)}</Text>
+          </Box>
+          {cost ? (
+            <Box flexDirection="row" columnGap={1}>
+              <Text dimColor>│</Text>
+              <Text tabular>{costText(cost.cost)}</Text>
+            </Box>
+          ) : null}
           {model ? (
             <Box flexDirection="row" columnGap={1}>
+              <Text dimColor>│</Text>
               <Text color="cyan">{shortModel(model)}</Text>
               {effort ? <Text dimColor>·</Text> : null}
               {effort ? <Text color={effortColor(effort)}>{effort}</Text> : null}
             </Box>
           ) : null}
-          {branch ? <Text dimColor>{branch}{dirty ? '*' : ''}</Text> : null}
-          {added > 0 ? <Text color="green" tabular>+{added}</Text> : null}
-          {removed > 0 ? <Text color="red" tabular>-{removed}</Text> : null}
-          {turnAdded > 0 || turnRemoved > 0 ? (
-            <Box flexDirection="row" columnGap={2}>
-              <Text dimColor>↻</Text>
-              {turnAdded > 0 ? <Text color="green" tabular>+{turnAdded}</Text> : null}
-              {turnRemoved > 0 ? <Text color="red" tabular>-{turnRemoved}</Text> : null}
+          {branch || added > 0 || removed > 0 ? (
+            <Box flexDirection="row" columnGap={1}>
+              <Text dimColor>│</Text>
+              {branch ? <Text dimColor>{branch}{dirty ? '*' : ''}</Text> : null}
+              {diffCounter($, e, 'totalAdded', added, now)}
+              {diffCounter($, e, 'totalRemoved', removed, now)}
             </Box>
           ) : null}
         </Box>
-        <Box flexDirection="row" columnGap={2}>
-          <Text dimColor>usage</Text>
+        <Box flexDirection="row" columnGap={1}>
           <Box flexDirection="row">
-            {quotaProvider ? <Text>{`${quotaProvider}  `}</Text> : null}
+            {quotaProvider ? <Text>{`${quotaProvider} `}</Text> : null}
             {quotaParts.length > 0 ? (
               quotaParts.map(p => (
                 <Text color={p.tone ? toneColor(p.tone) : undefined} dimColor={p.dim}>
-                  {p.text}
+                  {quotaProvider === 'MiniMax' && !p.tone ? p.text.replace(/ 剩$/, ' ') : p.text}
                 </Text>
               ))
             ) : (
               <Text dimColor>…</Text>
             )}
           </Box>
+          {cwd ? (
+            <Box flexDirection="row" columnGap={1}>
+              <Text dimColor>│</Text>
+              <Text dimColor>📁 {cwd.replace(/^\/Users\/[^/]+/, '~')}</Text>
+            </Box>
+          ) : null}
         </Box>
       </Box>
     )
@@ -483,10 +672,13 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button } = $.ui.resolve(e)
-    const { context, cost, rateLimits, startedAt } = await $.session.usage()
+    await refreshCommandEffort($)
+    const { context, rateLimits, startedAt } = await $.session.usage()
     const pct = Math.round(context.percent ?? 0)
     const color = levelColor(pct)
-    const mins = Math.max(0, Math.round(((await $.clock.now()) - startedAt) / 60000))
+    const now = await $.clock.now()
+    const cost = quotaProvider === 'DeepSeek' ? await sessionCost($).catch(() => null) : null
+    const mins = Math.max(0, Math.round((now - startedAt) / 60000))
     const limits = rateLimits.map(r => `${r.kind} 剩${Math.round(100 - r.percentUsed)}%`).join('   ')
     const rule = '─'.repeat(Math.max(12, Math.min(e.props.bodyColumns - 2, 60)))
     const row = (label: string, value: string, rowColor?: string) => (
@@ -498,7 +690,7 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column">
         {row('context', `${pct}%   ${k(context.tokens ?? 0)} / ${k(context.window)}`, color)}
-        {row('cost', cost ? `$${cost.usd.toFixed(4)}` : 'n/a')}
+        {cost ? row('费用', costText(cost.cost)) : null}
         <Box flexDirection="row" columnGap={2}>
           <Text dimColor>{'model'.padEnd(8)}</Text>
           <Text color="cyan">{model || 'n/a'}</Text>
@@ -507,18 +699,11 @@ export const register: Register = on => {
         </Box>
         {row('activity', `${mins}m   turns ${turns}   tools ${tools}`)}
         {row('branch', branch ? `${branch}${dirty ? ' (dirty)' : ''}` : 'not a repo')}
-        {added > 0 || removed > 0 ? (
+        {branch || added > 0 || removed > 0 ? (
           <Box flexDirection="row" columnGap={2}>
             <Text dimColor>{'diff'.padEnd(8)}</Text>
-            <Text color="green" tabular>+{added}</Text>
-            <Text color="red" tabular>-{removed}</Text>
-          </Box>
-        ) : null}
-        {turnAdded > 0 || turnRemoved > 0 ? (
-          <Box flexDirection="row" columnGap={2}>
-            <Text dimColor>{'turn'.padEnd(8)}</Text>
-            <Text color="green" tabular>+{turnAdded}</Text>
-            <Text color="red" tabular>-{turnRemoved}</Text>
+            {diffCounter($, e, 'totalAdded', added, now)}
+            {diffCounter($, e, 'totalRemoved', removed, now)}
           </Box>
         ) : null}
         {limits ? row('limits', limits) : null}
