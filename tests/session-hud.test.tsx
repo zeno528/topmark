@@ -165,7 +165,7 @@ test('a resumed DeepSeek session restores its saved estimate', async ($, on) => 
   await band.unmount()
 })
 
-test('a session first observed after previous replies marks its estimate incomplete', async ($, on) => {
+test('a session first observed after previous replies displays an estimate', async ($, on) => {
   const clock = wire($, on, 'https://api.deepseek.com/anthropic', undefined, undefined, undefined, undefined,
     () => [{ role: 'assistant', text: 'earlier', toolUses: [] }] as any)
   mock.store(on)
@@ -173,11 +173,11 @@ test('a session first observed after previous replies marks its estimate incompl
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await clock.settle()
   const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect((await band.find({ type: 'Text', text: /^预估不完整 ¥0\.00$/ }))?.text).toBeDefined()
+  expect((await band.find({ type: 'Text', text: /^预估 ¥0\.00$/ }))?.text).toBeDefined()
   await band.unmount()
 })
 
-test('a DeepSeek request without usage marks the estimate incomplete', async ($, on) => {
+test('a DeepSeek request without usage keeps the estimate visible', async ($, on) => {
   const clock = wire($, on, 'https://api.deepseek.com/anthropic')
   mock.store(on)
   on('session.id', () => ({ value: 'cost-test-missing-usage' }))
@@ -190,7 +190,7 @@ test('a DeepSeek request without usage marks the estimate incomplete', async ($,
   const stream = $.turn.step({ turnId: 't', index: 0, model: 'deepseek-flash', messageCount: 1 })
   while (!(await stream.next()).done) {}
   const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect((await band.find({ type: 'Text', text: /^预估不完整 ¥0\.00$/ }))?.text).toBeDefined()
+  expect((await band.find({ type: 'Text', text: /^预估 ¥0\.00$/ }))?.text).toBeDefined()
   await band.unmount()
 })
 

@@ -98,7 +98,7 @@ function saveCost($: EngineInterface, id: string, cost: Cost) {
   costWrites = costWrites.then(() => $.store.set(`deepseek-cost:${id}`, snapshot)).catch(() => { cost.partial = true })
 }
 
-const costText = (cost: Cost) => `${cost.partial ? '预估不完整' : '预估'} ¥${cost.amount.toFixed(2)}`
+const costText = (cost: Cost) => `预估 ¥${cost.amount.toFixed(2)}`
 
 function diffCounter($: EngineInterface, e: RenderInput, slot: string, value: number, now: number) {
   const prefix = slot.endsWith('Added') ? '+' : '-'

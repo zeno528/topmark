@@ -24,7 +24,7 @@ Above the prompt, two rows behind a left accent bar:
 - The estimate uses DeepSeek's published Flash and Pro rates, Beijing peak
   hours and statutory holidays for 2026–2027. Dates outside that range, calls
   crossing a peak boundary, missing usage, and sessions first seen after work
-  has already started are marked `预估不完整`. Rates and holidays need updating
+  has already started may leave the estimate incomplete. Rates and holidays need updating
   when the official rules change; this figure is not the official bill.
 - the model in use and the reasoning effort level, coloured by level the way
   Claude Code does: `low` yellow, `medium` green, `high` blue, `xhigh` light
