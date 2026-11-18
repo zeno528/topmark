@@ -9,11 +9,12 @@ leaving the terminal. A `/quota` command queries the provider's own usage API.
 
 ## What it shows
 
-Above the prompt, two rows behind a left accent bar:
+Above the prompt, two rows under a dim rule:
 
 ```
-▎ctx 42% 84k/200k │ MiniMax-M3.1-Flash · max │ feature/x* +16 -3
-▎MiniMax 5小时 78% (30m) · 每周 53% (15h) │ 📁 ~/project
+──────────────────────────────────────
+ctx 42% 84k/200k   MiniMax-M3.1-Flash · max   feature/x* +16 -3
+MiniMax 5小时 78% (30m) · 每周 53% (15h) [Pro]   📁 ~/project
 ```
 
 - `ctx` — the context window's fill, green under 60%, yellow to 85%, red above.
@@ -30,6 +31,8 @@ Above the prompt, two rows behind a left accent bar:
   Claude Code does: `low` yellow, `medium` green, `high` blue, `xhigh` light
   purple, `max` deep purple.
 - the branch, with `*` when the working tree has uncommitted changes.
+- a `Commit` button in the top-right corner that runs `/commit` (your own
+  commit skill; the button reports a toast when no such command exists).
 - `+16 -3` — lines added and removed in the working tree, green and red, as
   Git counts them: tracked files are compared with `HEAD` (including staged
   changes), and non-ignored untracked files are counted as new files. Binary

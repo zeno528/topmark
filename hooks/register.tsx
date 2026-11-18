@@ -633,7 +633,7 @@ export const register: Register = on => {
   // awaits here except the engine's own usage read.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
-    const { Box, Text } = $.ui.resolve(e)
+    const { Box, Text, Button } = $.ui.resolve(e)
     if (!e.props.isWorking) await refreshCommandEffort($)
     const { context } = await $.session.usage()
     const pct = Math.round(context.percent ?? 0)
@@ -641,37 +641,41 @@ export const register: Register = on => {
     const now = await $.clock.now()
     const cost = quotaProvider === 'DeepSeek' ? await sessionCost($).catch(() => null) : null
     return (
-      <Box flexDirection="column" borderStyle="quote" borderColor={color}>
-        <Box flexDirection="row" columnGap={1}>
-          <Box flexDirection="row" columnGap={1}>
+      <Box flexDirection="column">
+        {/* Text glyphs break in the desktop's proportional font; the rule is terminal-only. */}
+        {e.surface === 'terminal' && e.props.bodyColumns > 0 ? (
+          <Text dimColor>{'─'.repeat(e.props.bodyColumns)}</Text>
+        ) : null}
+        <Box flexDirection="row" gap={2} width={e.surface === 'terminal' ? e.props.bodyColumns : undefined}>
+          <Box flexDirection="row" gap={1}>
             <Text dimColor>ctx</Text>
-            <Text color={color} tabular>{pct}%</Text>
+            <Text color={color} bold tabular>{pct}%</Text>
             <Text dimColor tabular>{k(context.tokens ?? 0)}/{k(context.window)}</Text>
           </Box>
-          {cost ? (
-            <Box flexDirection="row" columnGap={1}>
-              <Text dimColor>│</Text>
-              <Text tabular>{costText(cost.cost)}</Text>
-            </Box>
-          ) : null}
+          {cost ? <Text bold tabular>{costText(cost.cost)}</Text> : null}
           {model ? (
-            <Box flexDirection="row" columnGap={1}>
-              <Text dimColor>│</Text>
-              <Text color="cyan">{shortModel(model)}</Text>
+            <Box flexDirection="row" gap={1}>
+              <Text color="cyan" bold>{shortModel(model)}</Text>
               {effort ? <Text dimColor>·</Text> : null}
               {effort ? <Text color={effortColor(effort)}>{effort}</Text> : null}
             </Box>
           ) : null}
           {branch || added > 0 || removed > 0 ? (
-            <Box flexDirection="row" columnGap={1}>
-              <Text dimColor>│</Text>
+            <Box flexDirection="row" gap={1}>
               {branch ? <Text dimColor>{branch}{dirty ? '*' : ''}</Text> : null}
               {diffCounter($, e, 'totalAdded', added, now)}
               {diffCounter($, e, 'totalRemoved', removed, now)}
             </Box>
           ) : null}
+          <Box flexGrow={1} />
+          <Button
+            key="commit"
+            plain
+            label="Commit"
+            onPress={() => $.command.run({ command: 'commit' }).catch(() => $.ui.toast('commit 命令不可用'))}
+          />
         </Box>
-        <Box flexDirection="row" columnGap={1}>
+        <Box flexDirection="row" gap={2}>
           <Box flexDirection="row">
             {quotaProvider ? <Text>{`${quotaProvider} `}</Text> : null}
             {quotaParts.length > 0 ? (
@@ -684,12 +688,7 @@ export const register: Register = on => {
               <Text dimColor>…</Text>
             )}
           </Box>
-          {cwd ? (
-            <Box flexDirection="row" columnGap={1}>
-              <Text dimColor>│</Text>
-              <Text dimColor>📁 {cwd.replace(/^\/Users\/[^/]+/, '~')}</Text>
-            </Box>
-          ) : null}
+          {cwd ? <Text dimColor>📁 {cwd.replace(/^\/Users\/[^/]+/, '~')}</Text> : null}
         </Box>
       </Box>
     )
