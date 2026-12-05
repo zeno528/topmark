@@ -13,7 +13,7 @@ Above the prompt, two rows under a dim rule:
 
 ```
 ──────────────────────────────────────
-ctx 42% 84k/200k   MiniMax-M3.1-Flash · max   31.4 tok/s   feature/x* +16 -3
+ctx 42% 84k/200k   MiniMax-M3.1-Flash · max   31 tok/s   feature/x* +16 -3
 MiniMax 5小时 78% (30m) · 每周 53% (15h) [Pro]   📁 ~/project
 ```
 
@@ -27,9 +27,9 @@ MiniMax 5小时 78% (30m) · 每周 53% (15h) [Pro]   📁 ~/project
   crossing a peak boundary, missing usage, and sessions first seen after work
   has already started may leave the estimate incomplete. Rates and holidays need updating
   when the official rules change; this figure is not the official bill.
-- `31.4 tok/s` — the model's output speed, beside the model in the band and on
+- `31 tok/s` — the model's output speed, beside the model in the band and on
   the pane's `速度` row. While a request streams it is estimated from the chunks
-  and marked `~31.4` (a CJK character ≈1 token, anything else ≈4 characters a
+  and marked `~31` (a CJK character ≈1 token, anything else ≈4 characters a
   token); when the request ends, the provider's reported output tokens replace
   it with the exact rate, measured from the first chunk to the last. A gateway
   that reports no usage keeps the estimate. Thinking and tool arguments count as
@@ -139,3 +139,5 @@ claude --plugin-dir /Users/zwf/mods/session-hud
   the process except in that request.
 - The hooks API moves between Claude Code releases; this mod was written
   against 2.1.309.
+- The version lives in `.claude-plugin/plugin.json`. Bump it by hand with each
+  change and tag that commit `v<version>`.

@@ -114,10 +114,11 @@ const estimateTokens = (text: string) => {
 }
 
 // `~` marks the live estimate; once the step settles the exact rate shows.
+// Whole numbers from 10 up, one decimal below, the way the host shows it.
 const speedText = (now: number) => {
   const live = liveSince !== null && now - liveSince >= 250 ? liveTokens / ((now - liveSince) / 1000) : null
   const value = live ?? speed
-  return value === null ? '' : `${live === null ? '' : '~'}${value.toFixed(1)}`
+  return value === null ? '' : `${live === null ? '' : '~'}${value >= 10 ? Math.round(value) : Math.round(value * 10) / 10}`
 }
 
 function diffCounter($: EngineInterface, e: RenderInput, slot: string, value: number, now: number) {

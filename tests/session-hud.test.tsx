@@ -223,11 +223,35 @@ test('token speed estimates while a step streams and settles on the reported usa
   await stream.next()
   await band.redraw()
   // 40 CJK characters and 40 others ≈50 tokens in one second.
-  expect((await band.find({ type: 'Text', text: /^~50\.0$/ }))?.text).toBeDefined()
+  expect((await band.find({ type: 'Text', text: /^~50$/ }))?.text).toBeDefined()
   while (!(await stream.next()).done) {}
   await clock.settle()
   await band.redraw()
-  expect((await band.find({ type: 'Text', text: /^80\.0$/ }))?.text).toBeDefined()
+  expect((await band.find({ type: 'Text', text: /^80$/ }))?.text).toBeDefined()
+  await band.unmount()
+})
+
+test('a rate under 10 keeps one decimal', async ($, on) => {
+  const clock = wire($, on, 'https://api.deepseek.com/anthropic')
+  mock.store(on)
+  on('session.id', () => ({ value: 'speed-decimal' }))
+  on('turn.step', async function* (_: any, e: any) {
+    yield { kind: 'text', index: 0, text: 'x'.repeat(8) }
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: {
+      model: 'deepseek-flash', input_tokens: 10, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 17,
+    } }
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const stream = $.turn.step({ turnId: 't', index: 0, model: 'deepseek-flash', messageCount: 1 })
+  await stream.next()
+  await clock.advance(2_000)
+  while (!(await stream.next()).done) {}
+  await clock.settle()
+  await band.redraw()
+  // 17 tokens in two seconds = 8.5 tok/s: under 10, so the decimal stays.
+  expect((await band.find({ type: 'Text', text: /^8\.5$/ }))?.text).toBeDefined()
   await band.unmount()
 })
 
@@ -253,10 +277,10 @@ test('a subagent step does not replace the main loop speed', async ($, on) => {
     await band.redraw()
   }
   await run()
-  expect((await band.find({ type: 'Text', text: /^80\.0$/ }))?.text).toBeDefined()
+  expect((await band.find({ type: 'Text', text: /^80$/ }))?.text).toBeDefined()
   await run('child')
-  expect((await band.find({ type: 'Text', text: /^80\.0$/ }))?.text).toBeDefined()
-  expect(await band.find({ type: 'Text', text: /^500\.0$/ })).toBeUndefined()
+  expect((await band.find({ type: 'Text', text: /^80$/ }))?.text).toBeDefined()
+  expect(await band.find({ type: 'Text', text: /^500$/ })).toBeUndefined()
   await band.unmount()
 })
 
