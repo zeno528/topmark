@@ -221,10 +221,8 @@ const detectProvider = (baseUrl: string): string => {
 // The level the engine will send, in its own order (checked against 2.1.310):
 // the env var first — it outranks the settings, /effort says so — then the
 // per-model setting, then the top-level one. With none set the engine sends
-// `high`, the default of every model that takes an effort, so the band shows it
-// from the first frame instead of waiting for a turn to report one.
-// shortcut: a no-effort model (`claude-3-*`, `sonnet-4-5`, ...) reads `high`
-// until its first turn sends none; upgrade if the engine exposes applied effort.
+// the model's own default, which no setting names: the band stays blank until
+// a turn reports the level the request really carried.
 async function readEffort($: EngineInterface, modelId: string): Promise<string> {
   const env = (await $.env.get('CLAUDE_CODE_EFFORT_LEVEL'))?.toLowerCase() ?? ''
   // `unset` and `auto` turn the parameter off; they are not levels.
@@ -233,11 +231,14 @@ async function readEffort($: EngineInterface, modelId: string): Promise<string> 
   const ms = (await $.settings.read({ key: 'modelSettings' })) as
     | Record<string, { effortLevel?: string }>
     | undefined
-  const byModel = ms?.[modelId] ?? ms?.[shortModel(modelId)]
+  // settings.json keys the model lower-cased (`minimax-m3.1-flash`) while the
+  // session reports the id as the model spells it, with or without `[1M]`.
+  const wanted = [modelId, shortModel(modelId)].map(k => k.toLowerCase())
+  const byModel = Object.entries(ms ?? {}).find(([k]) => wanted.includes(k.toLowerCase()))?.[1]
   return (
     byModel?.effortLevel ??
     ((await $.settings.read({ key: 'effortLevel' })) as string | undefined) ??
-    'high'
+    ''
   )
 }
 

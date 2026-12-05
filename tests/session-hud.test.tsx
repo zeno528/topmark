@@ -545,16 +545,28 @@ test('the effort field follows a mid-session switch at once', async ($, on) => {
   await band.unmount()
 })
 
-test('the band shows the built-in effort before the first turn', async ($, on) => {
-  // Nothing sets a level: the engine sends its own default, `high`, from the
-  // first request, so the band shows it from the first frame.
+test('the band reads the level the settings key by the lower-cased model id', async ($, on) => {
+  // What settings.json holds: the engine keys modelSettings lower-cased, while
+  // the session reports the id as the model spells it, with its [1M] suffix.
+  wire($, on, 'https://api.deepseek.com/anthropic', undefined, () => 'MiniMax-M3.1-Flash[1M]',
+    () => ({ 'minimax-m3.1-flash': { effortLevel: 'xhigh' } }), {})
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const level = await band.find({ type: 'Text', text: /^xhigh$/ })
+  expect(level?.text).toBeDefined()
+  expect(level?.props.color).toBe('magentaBright')
+  await band.unmount()
+})
+
+test('the band invents no level before the first turn', async ($, on) => {
+  // Nothing sets a level: the engine sends the model's own default, which no
+  // setting names, so the band shows none until a turn reports one.
   wire($, on, 'https://api.deepseek.com/anthropic', undefined, undefined, undefined, {})
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 
   const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  const level = await band.find({ type: 'Text', text: /^high$/ })
-  expect(level?.text).toBeDefined()
-  expect(level?.props.color).toBe('blue')
+  expect(await band.find({ type: 'Text', text: /^(low|medium|high|xhigh|max)$/ })).toBeUndefined()
   await band.unmount()
 })
 
