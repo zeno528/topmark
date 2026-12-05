@@ -2,19 +2,20 @@
 
 English | [中文](README.zh.md)
 
-A mod for Claude Code. It draws a one-line heads-up display above the prompt
+A mod for Claude Code. It draws a three-row heads-up display above the prompt
 and a `/hud` pane, so you can see how much context you have left, which model
 is in use and which branch you are on without
 leaving the terminal. A `/quota` command queries the provider's own usage API.
 
 ## What it shows
 
-Above the prompt, two rows under a dim rule:
+Above the prompt, three rows under a dim rule:
 
 ```
 ──────────────────────────────────────
-ctx 42% 84k/200k   MiniMax-M3.1-Flash · max   31 tok/s   feature/x* +16 -3
-MiniMax 5小时 78% (30m) · 每周 53% (15h) [Pro]   📁 ~/project
+ctx 42% 84k/200k   MiniMax-M3.1-Flash · max   31 tok/s
+MiniMax 5小时 78% (30m) · 每周 53% (15h)
+📁 ~/project   feature/x* +16 -3
 ```
 
 - `ctx` — the context window's fill, green under 60%, yellow to 85%, red above.
@@ -38,7 +39,8 @@ MiniMax 5小时 78% (30m) · 每周 53% (15h) [Pro]   📁 ~/project
 - the model in use and the reasoning effort level, coloured by level the way
   Claude Code does: `low` yellow, `medium` green, `high` blue, `xhigh` light
   purple, `max` deep purple.
-- the branch, with `*` when the working tree has uncommitted changes.
+- the branch, with `*` when the working tree has uncommitted changes, beside
+  the folder on the third row.
 - a `Commit` button in the top-right corner that runs `/commit` (your own
   commit skill; the button reports a toast when no such command exists).
 - `+16 -3` — lines added and removed in the working tree, green and red, as
@@ -66,7 +68,8 @@ Code's original rendering.
 
 The second row is the active provider's own usage, coloured when it runs low.
 It follows the config: switch the profile that rewrites `settings.json` and the
-row switches with it, within one turn or one 30-second tick.
+row switches with it, within one turn or one 30-second tick. The third row is
+the workspace: the folder, the branch and the diff.
 
 The `/hud` pane shows the same figures in full, plus the session's turn count,
 tool call count, uptime, rate-limit windows, and the working tree's diff on
@@ -109,7 +112,8 @@ configuration — the mod stores no key of its own and keeps none anywhere. A
 provider switcher that rewrites `~/.claude/settings.json` therefore switches
 what `/quota` reports with no further work.
 
-A base URL the mod does not recognise reads `当前供应商未适配`.
+A base URL the mod does not recognise reads `未适配的供应商（<base URL>）`, or
+`settings.json 未设置 ANTHROPIC_BASE_URL` when no base URL is set at all.
 
 ## Setup
 
@@ -138,6 +142,6 @@ claude --plugin-dir /Users/zwf/mods/session-hud
   a minute, plus whenever the config changes or you ask. The key never leaves
   the process except in that request.
 - The hooks API moves between Claude Code releases; this mod was written
-  against 2.1.309.
+  against 2.1.310.
 - The version lives in `.claude-plugin/plugin.json`. Bump it by hand with each
   change and tag that commit `v<version>`.
