@@ -115,11 +115,27 @@ what `/quota` reports with no further work.
 A base URL the mod does not recognise reads `未适配的供应商（<base URL>）`, or
 `settings.json 未设置 ANTHROPIC_BASE_URL` when no base URL is set at all.
 
-## Setup
+## Install
 
-The mod is loaded from a directory of its own. Put it in the shell's
-environment rather than in `~/.claude/settings.json`, which a provider
-switcher rewrites:
+This repository is its own marketplace. Add it, then install the plugin:
+
+```sh
+claude plugin marketplace add zeno528/session-hud
+claude plugin install session-hud@zwf-mods
+```
+
+In a session on Claude Code 2.1.275 or later, one command does both:
+
+```
+/plugin install session-hud --marketplace zeno528/session-hud
+```
+
+The repository is private, so a machine that installs it needs access to it.
+
+## Develop
+
+To load a checkout instead, put it in the shell's environment rather than in
+`~/.claude/settings.json`, which a provider switcher rewrites:
 
 ```sh
 # ~/.zshrc
@@ -144,4 +160,5 @@ claude --plugin-dir /Users/zwf/mods/session-hud
 - The hooks API moves between Claude Code releases; this mod was written
   against 2.1.310.
 - The version lives in `.claude-plugin/plugin.json`. Bump it by hand with each
-  change and tag that commit `v<version>`.
+  change and tag that commit `v<version>`. An installed copy only picks up a
+  release when this number changes, so bump it before every push.

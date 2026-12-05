@@ -96,7 +96,24 @@ base URL 时显示 `settings.json 未设置 ANTHROPIC_BASE_URL`。
 
 ## 安装
 
-mod 从自己的目录加载。把它放进 shell 环境，而不是
+本仓库自身就是一个 marketplace。先添加，再安装：
+
+```sh
+claude plugin marketplace add zeno528/session-hud
+claude plugin install session-hud@zwf-mods
+```
+
+在 Claude Code 2.1.275 及以上的会话里，一条命令即可：
+
+```
+/plugin install session-hud --marketplace zeno528/session-hud
+```
+
+仓库是私有的，安装的机器需要有访问权限。
+
+## 本地开发
+
+要直接加载本地检出，把它放进 shell 环境，而不是
 `~/.claude/settings.json`（后者会被供应商切换器重写）：
 
 ```sh
@@ -118,4 +135,4 @@ claude --plugin-dir /Users/zwf/mods/session-hud
   或手动请求时。除该请求外，密钥不会离开进程。
 - hooks API 在 Claude Code 各版本之间会变动；本 mod 针对 2.1.310 编写。
 - 版本号在 `.claude-plugin/plugin.json` 里。每次改动手动递增，并给该提交打
-  `v<版本号>` tag。
+  `v<版本号>` tag。已安装的副本只在这个号变化时才会更新，所以每次推送前都要递增。
