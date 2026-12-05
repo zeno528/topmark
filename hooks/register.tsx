@@ -805,9 +805,14 @@ export const register: Register = on => {
       .map(([s, n]) => `${n} ${s === 'completed' ? 'done' : s}`)
       .join(' · ')
     const rule = '─'.repeat(Math.max(12, Math.min(e.props.bodyColumns - 2, 60)))
+    // A fixed-width label Box, not padded spaces: the desktop's proportional font
+    // gives padded labels different widths, so the values would not line up.
+    const labelCell = (text: string) => (
+      <Box width={8}><Text dimColor>{text}</Text></Box>
+    )
     const row = (label: string, value: string, rowColor?: string) => (
       <Box flexDirection="row" columnGap={2}>
-        <Text dimColor>{label.padEnd(8)}</Text>
+        {labelCell(label)}
         <Text color={rowColor}>{value}</Text>
       </Box>
     )
@@ -818,7 +823,7 @@ export const register: Register = on => {
         {rate ? row('速度', `${rate} tok/s`) : null}
         {ttft !== null ? row('TTFT', `${(ttft / 1000).toFixed(1)}s`) : null}
         <Box flexDirection="row" columnGap={2}>
-          <Text dimColor>{'model'.padEnd(8)}</Text>
+          {labelCell('model')}
           <Text color="cyan">{model || 'n/a'}</Text>
           {effort ? <Text dimColor>·</Text> : null}
           {effort ? <Text color={effortColor(effort)}>{effort}</Text> : null}
@@ -828,7 +833,7 @@ export const register: Register = on => {
         {row('branch', branch ? `${branch}${dirty ? ' (dirty)' : ''}` : 'not a repo')}
         {branch || added > 0 || removed > 0 ? (
           <Box flexDirection="row" columnGap={2}>
-            <Text dimColor>{'diff'.padEnd(8)}</Text>
+            {labelCell('diff')}
             {diffCounter($, e, 'totalAdded', added, now)}
             {diffCounter($, e, 'totalRemoved', removed, now)}
           </Box>
@@ -836,7 +841,7 @@ export const register: Register = on => {
         {limits ? row('limits', limits) : null}
         <Text dimColor>{rule}</Text>
         <Box flexDirection="row" columnGap={2}>
-          <Text dimColor>{'用量'.padEnd(8)}</Text>
+          {labelCell('用量')}
           <Box flexDirection="row">
             {quotaProvider ? <Text>{`${quotaProvider}  `}</Text> : null}
             {quotaParts.map(p => (
