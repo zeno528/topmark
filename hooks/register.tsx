@@ -62,6 +62,8 @@ let effort = ''
 let sessionMax = false
 let effortOutput = ''
 let effortMessagesKey = ''
+// A command dialog (`/model`, `/effort`) is open, or was since the last change.
+let dialogOpen = false
 // Token speed: the last finished step's tok/s, and the step streaming now.
 let speed: number | null = null
 let liveTokens = 0
@@ -264,6 +266,15 @@ async function refreshCommandEffort($: EngineInterface) {
     }
     return
   }
+}
+
+// Re-read what a command may have switched, and redraw only when it did.
+async function syncModelEffort($: EngineInterface) {
+  const before = `${model}\u0000${effort}`
+  model = await $.session.model()
+  effort = await readEffort($, model)
+  await refreshCommandEffort($)
+  if (`${model}\u0000${effort}` !== before) $.ui.invalidate('ui.render')
 }
 
 type Config = { provider: string; baseUrl: string; token: string }
@@ -691,6 +702,26 @@ export const register: Register = on => {
     await refreshQuota($, true)
     await $.ui.open({ id: PANE, title: 'Session' })
     return { text: `${quotaProvider ? `${quotaProvider}: ` : ''}${quotaText}` }
+  })
+
+  // A dialog command answers after `command.run` returned, and nothing redraws
+  // the band when it closes: the state leaving `waiting` is the one signal
+  // that the settings and the transcript have moved.
+  on('session.state', ($, e, next) => {
+    if (e.status === 'waiting' && e.waitingFor === 'dialog open') dialogOpen = true
+    else if (dialogOpen) {
+      dialogOpen = false
+      quietly(syncModelEffort($))
+    }
+    return next(e)
+  })
+
+  // A dialog command's rows reach the transcript when it is answered, after
+  // `command.run` returned: the `command` door is that moment, whatever dialog.
+  on('session.append', { door: 'command' }, async ($, e, next) => {
+    const r = await next(e)
+    quietly(syncModelEffort($))
+    return r
   })
 
   // After any command settles, re-read what it may have switched — `/model`

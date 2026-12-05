@@ -580,6 +580,57 @@ test('the band reads the level the settings key by the lower-cased model id', as
   await band.unmount()
 })
 
+test('a dialog closing re-reads the model and its effort', async ($, on) => {
+  let current = 'deepseek-flash[1M]'
+  let effortLevel = 'high'
+  wire($, on, 'https://api.deepseek.com/anthropic', undefined, () => current,
+    () => ({ 'deepseek-flash': { effortLevel }, 'glm-4.7': { effortLevel } }), {})
+  on('session.state', (_: any, e: any) => ({ status: e.status }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  // `/model` and `/effort` answer after command.run returned: the settings move
+  // only when the dialog closes.
+  await $.session.state({ status: 'waiting', waitingFor: 'dialog open' })
+  current = 'glm-4.7[1M]'
+  effortLevel = 'xhigh'
+  await $.session.state({ status: 'idle' })
+
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await band.find({ type: 'Text', text: /^glm-4\.7$/ }))?.text).toBeDefined()
+  expect((await band.find({ type: 'Text', text: /^xhigh$/ }))?.text).toBeDefined()
+  await band.unmount()
+})
+
+test("a command's row landing re-reads the model and its effort", async ($, on) => {
+  let current = 'deepseek-flash[1M]'
+  let effortLevel = 'high'
+  const clock = wire($, on, 'https://api.deepseek.com/anthropic', undefined, () => current,
+    () => ({ 'deepseek-flash': { effortLevel }, 'glm-4.7': { effortLevel } }), {})
+  mock.session(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  // `/model` answers after command.run returned; the engine files its rows
+  // under the `command` door when the pick is made.
+  current = 'glm-4.7[1M]'
+  effortLevel = 'xhigh'
+  await $.session.append({
+    message: {
+      type: 'user',
+      content: [{ type: 'text', text: '<local-command-stdout>Set model to glm-4.7 with xhigh effort</local-command-stdout>' }],
+    },
+    // The engine pins both; a test's own append has to name them.
+    door: 'command',
+    origin: { kind: 'composer' },
+    uuid: 'command-row-1',
+  })
+  await clock.settle()
+
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await band.find({ type: 'Text', text: /^glm-4\.7$/ }))?.text).toBeDefined()
+  expect((await band.find({ type: 'Text', text: /^xhigh$/ }))?.text).toBeDefined()
+  await band.unmount()
+})
+
 test('the band shows the engine default before the first turn', async ($, on) => {
   // Nothing sets a level: the engine sends the model's default and its own
   // chip reads High, so the band shows `high` until a turn reports one.
