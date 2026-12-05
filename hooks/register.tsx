@@ -62,6 +62,11 @@ let effort = ''
 let sessionMax = false
 let effortOutput = ''
 let effortMessagesKey = ''
+// Token speed: the last finished step's tok/s, and the step streaming now.
+let speed: number | null = null
+let liveTokens = 0
+let liveSince: number | null = null
+let speedAskedAt = 0
 
 let quotaProvider = ''
 let quotaText = ''
@@ -99,6 +104,21 @@ function saveCost($: EngineInterface, id: string, cost: Cost) {
 }
 
 const costText = (cost: Cost) => `预估 ¥${cost.amount.toFixed(2)}`
+
+// A streaming step has no usage yet, so its tokens are estimated from the
+// chunks: a CJK character ≈1 token, anything else ≈4 characters a token.
+const CJK = /[\u3400-\u9fff\uf900-\ufaff]/g
+const estimateTokens = (text: string) => {
+  const cjk = text.match(CJK)?.length ?? 0
+  return cjk + (text.length - cjk) / 4
+}
+
+// `~` marks the live estimate; once the step settles the exact rate shows.
+const speedText = (now: number) => {
+  const live = liveSince !== null && now - liveSince >= 250 ? liveTokens / ((now - liveSince) / 1000) : null
+  const value = live ?? speed
+  return value === null ? '' : `${live === null ? '' : '~'}${value.toFixed(1)}`
+}
 
 function diffCounter($: EngineInterface, e: RenderInput, slot: string, value: number, now: number) {
   const prefix = slot.endsWith('Added') ? '+' : '-'
@@ -526,6 +546,8 @@ export const register: Register = on => {
     gitTimer = $.clock.every(GIT_TICK_MS, () => quietly(refreshGit($)))
     cwd = (await $.session.cwd().catch(() => '')) || ''
     sessionMax = false
+    speed = null
+    liveSince = null
     effortOutput = ''
     effortMessagesKey = ''
     model = await $.session.model()
@@ -560,8 +582,36 @@ export const register: Register = on => {
     const config = await readConfig($).catch(() => null)
     const tracked = config?.provider === 'DeepSeek' ? await sessionCost($).catch(() => null) : null
     const started = tracked ? await $.clock.now() : 0
+    const stream = next(e)
+    // Locals, so a subagent's step ending cannot cut this one's measurement short.
+    let tokens = 0
+    let since: number | null = null
     try {
-      const result = yield* next(e)
+      for await (const chunk of stream) {
+        // A subagent's speed would sit beside the main model, so only the main loop counts.
+        const text = e.agentId ? '' : chunk.kind === 'text' || chunk.kind === 'thinking' ? chunk.text : chunk.kind === 'input' ? chunk.json : ''
+        if (text) {
+          if (since === null) since = await $.clock.now()
+          tokens += estimateTokens(text)
+          liveTokens = tokens
+          liveSince = since
+          // Redraw at most twice a second, so the figure follows the stream.
+          if (Date.now() - speedAskedAt >= 500) {
+            speedAskedAt = Date.now()
+            $.ui.invalidate('ui.render')
+          }
+        }
+        yield chunk
+      }
+      const result = await stream.result
+      const ended = await $.clock.now()
+      if (since !== null && ended > since) {
+        // A gateway that reports no usage keeps the estimate.
+        speed = (result.usage?.output_tokens || tokens) / ((ended - since) / 1000)
+        // Settle the live figure first, so the redraw shows the exact rate.
+        if (liveSince === since) liveSince = null
+        $.ui.invalidate('ui.render')
+      }
       if (tracked) {
         const amount = result.usage ? deepseekCost(result.usage, started, await $.clock.now()) : null
         if (amount === null) tracked.cost.partial = true
@@ -577,6 +627,8 @@ export const register: Register = on => {
         $.ui.invalidate('ui.render')
       }
       throw error
+    } finally {
+      if (liveSince === since) liveSince = null
     }
   })
 
@@ -639,6 +691,7 @@ export const register: Register = on => {
     const pct = Math.round(context.percent ?? 0)
     const color = levelColor(pct)
     const now = await $.clock.now()
+    const rate = speedText(now)
     const cost = quotaProvider === 'DeepSeek' ? await sessionCost($).catch(() => null) : null
     return (
       <Box flexDirection="column">
@@ -658,6 +711,12 @@ export const register: Register = on => {
               <Text color="cyan" bold>{shortModel(model)}</Text>
               {effort ? <Text dimColor>·</Text> : null}
               {effort ? <Text color={effortColor(effort)}>{effort}</Text> : null}
+            </Box>
+          ) : null}
+          {rate ? (
+            <Box flexDirection="row" gap={1}>
+              <Text tabular>{rate}</Text>
+              <Text dimColor>tok/s</Text>
             </Box>
           ) : null}
           {branch || added > 0 || removed > 0 ? (
@@ -701,6 +760,7 @@ export const register: Register = on => {
     const pct = Math.round(context.percent ?? 0)
     const color = levelColor(pct)
     const now = await $.clock.now()
+    const rate = speedText(now)
     const cost = quotaProvider === 'DeepSeek' ? await sessionCost($).catch(() => null) : null
     const mins = Math.max(0, Math.round((now - startedAt) / 60000))
     const limits = rateLimits.map(r => `${r.kind} 剩${Math.round(100 - r.percentUsed)}%`).join('   ')
@@ -715,6 +775,7 @@ export const register: Register = on => {
       <Box flexDirection="column">
         {row('context', `${pct}%   ${k(context.tokens ?? 0)} / ${k(context.window)}`, color)}
         {cost ? row('费用', costText(cost.cost)) : null}
+        {rate ? row('速度', `${rate} tok/s`) : null}
         <Box flexDirection="row" columnGap={2}>
           <Text dimColor>{'model'.padEnd(8)}</Text>
           <Text color="cyan">{model || 'n/a'}</Text>

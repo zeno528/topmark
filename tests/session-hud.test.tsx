@@ -203,6 +203,63 @@ test('other providers do not show a model cost', async ($, on) => {
   await band.unmount()
 })
 
+test('token speed estimates while a step streams and settles on the reported usage', async ($, on) => {
+  const clock = wire($, on, 'https://api.deepseek.com/anthropic')
+  mock.store(on)
+  on('session.id', () => ({ value: 'speed-test' }))
+  on('turn.step', async function* (_: any, e: any) {
+    yield { kind: 'text', index: 0, text: '中'.repeat(40) }
+    yield { kind: 'thinking', index: 1, text: 'x'.repeat(40) }
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: {
+      model: 'deepseek-flash', input_tokens: 10, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 80,
+    } }
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const stream = $.turn.step({ turnId: 't', index: 0, model: 'deepseek-flash', messageCount: 1 })
+  await stream.next()
+  await clock.advance(1_000)
+  await stream.next()
+  await band.redraw()
+  // 40 CJK characters and 40 others ≈50 tokens in one second.
+  expect((await band.find({ type: 'Text', text: /^~50\.0$/ }))?.text).toBeDefined()
+  while (!(await stream.next()).done) {}
+  await clock.settle()
+  await band.redraw()
+  expect((await band.find({ type: 'Text', text: /^80\.0$/ }))?.text).toBeDefined()
+  await band.unmount()
+})
+
+test('a subagent step does not replace the main loop speed', async ($, on) => {
+  const clock = wire($, on, 'https://api.deepseek.com/anthropic')
+  mock.store(on)
+  on('session.id', () => ({ value: 'speed-subagent' }))
+  on('turn.step', async function* (_: any, e: any) {
+    yield { kind: 'text', index: 0, text: 'x'.repeat(400) }
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: {
+      model: 'deepseek-flash', input_tokens: 10, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: e.agentId ? 500 : 80,
+    } }
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const run = async (agentId?: string) => {
+    const stream = $.turn.step({ turnId: 't', index: 0, model: 'deepseek-flash', messageCount: 1, ...(agentId ? { agentId } : {}) })
+    await stream.next()
+    await clock.advance(1_000)
+    while (!(await stream.next()).done) {}
+    await clock.settle()
+    await band.redraw()
+  }
+  await run()
+  expect((await band.find({ type: 'Text', text: /^80\.0$/ }))?.text).toBeDefined()
+  await run('child')
+  expect((await band.find({ type: 'Text', text: /^80\.0$/ }))?.text).toBeDefined()
+  expect(await band.find({ type: 'Text', text: /^500\.0$/ })).toBeUndefined()
+  await band.unmount()
+})
+
 // The world beneath the plugin: no session, no tool, no network.
 function wire(
   $: any,
