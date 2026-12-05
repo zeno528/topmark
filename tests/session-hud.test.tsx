@@ -631,6 +631,54 @@ test("a command's row landing re-reads the model and its effort", async ($, on) 
   await band.unmount()
 })
 
+test('a switched profile re-reads the model without waiting for a turn', async ($, on) => {
+  let baseUrl = 'https://api.minimaxi.com/anthropic'
+  let current = 'MiniMax-M3.1-Flash[1M]'
+  const clock = wire($, on, () => baseUrl, undefined, () => current,
+    () => ({ 'minimax-m3.1-flash': { effortLevel: 'xhigh' }, 'deepseek-flash': { effortLevel: 'high' } }), {})
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await band.find({ type: 'Text', text: /^MiniMax-M3\.1-Flash$/ }))?.text).toBeDefined()
+  expect((await band.find({ type: 'Text', text: /^xhigh$/ }))?.text).toBeDefined()
+
+  // The profile switcher rewrites settings.json outside the terminal; the quota tick is the first to see it.
+  baseUrl = 'https://api.deepseek.com/anthropic'
+  current = 'deepseek-flash[1M]'
+  await clock.advance(30_000)
+  await clock.settle()
+  await band.redraw()
+  expect((await band.find({ type: 'Text', text: /^deepseek-flash$/ }))?.text).toBeDefined()
+  expect((await band.find({ type: 'Text', text: /^high$/ }))?.text).toBeDefined()
+  await band.unmount()
+})
+
+test('a settings file changed outside the terminal is followed at once', async ($, on) => {
+  let baseUrl = 'https://api.minimaxi.com/anthropic'
+  let current = 'MiniMax-M3.1-Flash[1M]'
+  const clock = wire($, on, () => baseUrl, undefined, () => current,
+    () => ({ 'minimax-m3.1-flash': { effortLevel: 'xhigh' }, 'deepseek-flash': { effortLevel: 'high' } }), {})
+  on('classic.ConfigChange', () => ({}))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await band.find({ type: 'Text', text: /^MiniMax-M3\.1-Flash$/ }))?.text).toBeDefined()
+
+  // The profile switcher rewrites settings.json; the engine's watcher raises
+  // ConfigChange, and the band follows without the 30 s quota tick.
+  baseUrl = 'https://api.deepseek.com/anthropic'
+  current = 'deepseek-flash[1M]'
+  await $.classic.ConfigChange({ source: 'user_settings', file_path: '/home/u/.claude/settings.json' })
+  await clock.advance(500)
+  await clock.settle()
+  await band.redraw()
+  expect((await band.find({ type: 'Text', text: /^deepseek-flash$/ }))?.text).toBeDefined()
+  expect((await band.find({ type: 'Text', text: /^high$/ }))?.text).toBeDefined()
+  expect((await band.find({ type: 'Text', text: /^DeepSeek/ }))?.text).toBeDefined()
+  expect((await band.find({ type: 'Text', text: /^¥5\.57$/ }))?.text).toBeDefined()
+  await band.unmount()
+})
+
 test('the band shows the engine default before the first turn', async ($, on) => {
   // Nothing sets a level: the engine sends the model's default and its own
   // chip reads High, so the band shows `high` until a turn reports one.

@@ -76,6 +76,8 @@ let quotaProvider = ''
 let quotaText = ''
 let quotaParts: QuotaPart[] = []
 let quotaSig = ''
+// The configuration the model and its level were last read for.
+let modelSig = ''
 let quotaAt = 0
 let quotaRefresh: Promise<void> | null = null
 let timer: { cancel: () => void } | null = null
@@ -493,6 +495,13 @@ async function refreshQuota($: EngineInterface, force: boolean) {
     const sig = `${cfg.baseUrl}\u0000${cfg.token}`
     // Same provider and a fresh answer: nothing to pay for.
     if (!force && sig === quotaSig && Date.now() - quotaAt < QUOTA_TTL_MS) return
+    // The first read is session.start's, which read the model already; a profile
+    // switched outside the terminal moves it with the settings, so read it here, not a turn later.
+    if (modelSig === '') modelSig = sig
+    else if (sig !== modelSig) {
+      modelSig = sig
+      quietly(syncModelEffort($))
+    }
 
     // A refresh of the same provider keeps its last answer on screen; a first read or a switch does not.
     const keep = sig === quotaSig && quotaParts.length > 0
@@ -721,6 +730,19 @@ export const register: Register = on => {
   on('session.append', { door: 'command' }, async ($, e, next) => {
     const r = await next(e)
     quietly(syncModelEffort($))
+    return r
+  })
+
+  // The engine's settings watcher raises this when a settings file changes
+  // under it — a profile switched outside the terminal — and applies the new
+  // settings once the chain resolves, so the re-read waits a moment past it.
+  // shortcut: one read 300 ms on; a slower apply shows at the next turn's step.
+  on('classic.ConfigChange', async ($, e, next) => {
+    const r = await next(e)
+    $.clock.after(300, () => {
+      quietly(syncModelEffort($))
+      quietly(refreshQuota($, false))
+    })
     return r
   })
 
