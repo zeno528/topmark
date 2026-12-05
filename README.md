@@ -14,7 +14,7 @@ Above the prompt, two rows under a dim rule:
 ```
 ──────────────────────────────────────
 ctx 42% 84k/200k   MiniMax-M3.1-Flash · max   31 tok/s
-剩余 5小时 78% (30m) · 每周 53% (15h) [Pro]   📁 ~/project   feature/x* +16 -3
+剩余 5小时 78% (30m) · 每周 53% (15h)   📁 ~/project   feature/x* +16 -3
 ```
 
 - `ctx` — the context window's fill, green under 60%, yellow to 85%, red above.
@@ -68,9 +68,17 @@ creates a file counts the file's content lines. Running, expanded, staged,
 errored or interrupted rows, and rows without a usable patch, keep Claude
 Code's original rendering.
 
-The second row is the active provider's own usage, coloured when it runs low.
-It follows the config: switch the profile that rewrites `settings.json` and the
-row switches with it, within one turn or one 30-second tick. The same row carries the folder, the branch and the diff.
+The second row starts with the active provider's usage under a dim `剩余`
+("remaining") heading: every figure after it is what is left, and each `(…)`
+beside a figure is when that window resets. MiniMax shows its 5-hour and weekly
+windows (`剩余 5小时 78% (30m) · 每周 53% (15h)` — the 5-hour window is 78% full
+and resets in 30 minutes; the weekly one 53% with 15 hours left); DeepSeek
+shows the account balance instead (`剩余 ¥112.53 (充值 ¥100 / 赠金 ¥12.53)`);
+智谱 GLM lists each quota window and appends the plan level, as in `[Pro]`.
+The row does not name the provider. It follows the config: switch the profile
+that rewrites `settings.json` and the figures switch with it, within one turn
+or one 30-second tick. The same row carries the folder, the branch and the
+diff, and the quota figures are coloured once they run low.
 
 The `/hud` pane shows the same figures in full, plus the session's turn count,
 tool call count, uptime, rate-limit windows, the working tree's diff on its
