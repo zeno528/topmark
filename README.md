@@ -9,13 +9,12 @@ leaving the terminal. A `/quota` command queries the provider's own usage API.
 
 ## What it shows
 
-Above the prompt, three rows under a dim rule:
+Above the prompt, two rows under a dim rule:
 
 ```
 ──────────────────────────────────────
 ctx 42% 84k/200k   MiniMax-M3.1-Flash · max   31 tok/s
-MiniMax 5小时 78% (30m) · 每周 53% (15h)
-📁 ~/project   feature/x* +16 -3
+MiniMax 5小时 78% (30m) · 每周 53% (15h) [Pro]   📁 ~/project   feature/x* +16 -3
 ```
 
 - `ctx` — the context window's fill, green under 60%, yellow to 85%, red above.
@@ -40,7 +39,7 @@ MiniMax 5小时 78% (30m) · 每周 53% (15h)
   Claude Code does: `low` yellow, `medium` green, `high` blue, `xhigh` light
   purple, `max` deep purple.
 - the branch, with `*` when the working tree has uncommitted changes, beside
-  the folder on the third row.
+  the folder on the second row.
 - a `Commit` button in the top-right corner that runs `/commit` (your own
   commit skill; the button reports a toast when no such command exists).
 - `+16 -3` — lines added and removed in the working tree, green and red, as
@@ -68,8 +67,7 @@ Code's original rendering.
 
 The second row is the active provider's own usage, coloured when it runs low.
 It follows the config: switch the profile that rewrites `settings.json` and the
-row switches with it, within one turn or one 30-second tick. The third row is
-the workspace: the folder, the branch and the diff.
+row switches with it, within one turn or one 30-second tick. The same row carries the folder, the branch and the diff.
 
 The `/hud` pane shows the same figures in full, plus the session's turn count,
 tool call count, uptime, rate-limit windows, and the working tree's diff on

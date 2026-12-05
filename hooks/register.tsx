@@ -682,8 +682,8 @@ export const register: Register = on => {
     return r
   })
 
-  // Three rows: the session, the provider's usage, then the workspace. Nothing
-  // awaits here except the engine's own usage read.
+  // Two rows: the session on top, the provider's usage and the workspace under
+  // it. Nothing awaits here except the engine's own usage read.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
     const { Box, Text, Button } = $.ui.resolve(e)
@@ -700,7 +700,7 @@ export const register: Register = on => {
         {e.surface === 'terminal' && e.props.bodyColumns > 0 ? (
           <Text dimColor>{'─'.repeat(e.props.bodyColumns)}</Text>
         ) : null}
-        <Box flexDirection="row" gap={2} width={e.surface === 'terminal' ? e.props.bodyColumns : undefined}>
+        <Box flexDirection="row" columnGap={2} width={e.surface === 'terminal' ? e.props.bodyColumns : undefined}>
           <Box flexDirection="row" gap={1}>
             <Text dimColor>ctx</Text>
             <Text color={color} bold tabular>{pct}%</Text>
@@ -728,20 +728,20 @@ export const register: Register = on => {
             onPress={() => $.command.run({ command: 'commit' }).catch(() => $.ui.toast('commit 命令不可用'))}
           />
         </Box>
-        <Box flexDirection="row">
-          {quotaProvider ? <Text>{`${quotaProvider} `}</Text> : null}
-          {quotaParts.length > 0 ? (
-            quotaParts.map(p => (
-              <Text color={p.tone ? toneColor(p.tone) : undefined} dimColor={p.dim}>
-                {quotaProvider === 'MiniMax' && !p.tone ? p.text.replace(/ 剩$/, ' ') : p.text}
-              </Text>
-            ))
-          ) : (
-            <Text dimColor>…</Text>
-          )}
-        </Box>
-        {/* A line that wraps lands far below its row here, so the workspace keeps a row of its own. */}
-        <Box flexDirection="row" gap={2}>
+        {/* columnGap, not gap: `gap` also spaces the lines a wrap makes. */}
+        <Box flexDirection="row" columnGap={2}>
+          <Box flexDirection="row">
+            {quotaProvider ? <Text>{`${quotaProvider} `}</Text> : null}
+            {quotaParts.length > 0 ? (
+              quotaParts.map(p => (
+                <Text color={p.tone ? toneColor(p.tone) : undefined} dimColor={p.dim}>
+                  {quotaProvider === 'MiniMax' && !p.tone ? p.text.replace(/ 剩$/, ' ') : p.text}
+                </Text>
+              ))
+            ) : (
+              <Text dimColor>…</Text>
+            )}
+          </Box>
           {cwd ? <Text dimColor>📁 {cwd.replace(/^\/Users\/[^/]+/, '~')}</Text> : null}
           {branch || added > 0 || removed > 0 ? (
             <Box flexDirection="row" gap={1}>
