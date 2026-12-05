@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-A mod for Claude Code. It draws a three-row heads-up display above the prompt
+A mod for Claude Code. It draws a two-row heads-up display above the prompt
 and a `/hud` pane, so you can see how much context you have left, which model
 is in use and which branch you are on without
 leaving the terminal. A `/quota` command queries the provider's own usage API.
@@ -18,6 +18,8 @@ MiniMax 5h 78% (30m) · 周 53% (15h) [Pro]   📁 ~/project   feature/x* +16 -3
 ```
 
 - `ctx` — the context window's fill, green under 60%, yellow to 85%, red above.
+  The engine reports no figures between a window's responses; the last ones
+  stay on screen instead of flashing zero.
 - `预估 ¥0.02` — the current session's DeepSeek model token cost, rounded only
   for display. Each new session starts at zero; a resumed session restores its
   recorded total. Other providers do not show a cost. Search/Fetch charges are

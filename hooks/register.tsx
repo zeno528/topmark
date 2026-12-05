@@ -115,6 +115,15 @@ const estimateTokens = (text: string) => {
 
 // `~` marks the live estimate; once the step settles the exact rate shows.
 // Whole numbers from 10 up, one decimal below, the way the host shows it.
+// The engine reports no figures between a window's responses; keep the last ones
+// rather than flashing zero. A live window always carries a system prompt, so a
+// zero reading is a gap, not a measurement.
+let lastContext: { tokens: number; percent: number } | null = null
+const contextFigures = (context: { tokens?: number; percent?: number }) => {
+  if (context.tokens) lastContext = { tokens: context.tokens, percent: context.percent ?? 0 }
+  return lastContext ?? { tokens: context.tokens ?? 0, percent: context.percent ?? 0 }
+}
+
 const speedText = (now: number) => {
   const live = liveSince !== null && now - liveSince >= 250 ? liveTokens / ((now - liveSince) / 1000) : null
   const value = live ?? speed
@@ -698,7 +707,8 @@ export const register: Register = on => {
     const { Box, Text, Button } = $.ui.resolve(e)
     if (!e.props.isWorking) await refreshCommandEffort($)
     const { context } = await $.session.usage()
-    const pct = Math.round(context.percent ?? 0)
+    const figures = contextFigures(context)
+    const pct = Math.round(figures.percent)
     const color = levelColor(pct)
     const now = await $.clock.now()
     const rate = speedText(now)
@@ -713,7 +723,7 @@ export const register: Register = on => {
           <Box flexDirection="row" gap={1}>
             <Text dimColor>ctx</Text>
             <Text color={color} bold tabular>{pct}%</Text>
-            <Text dimColor tabular>{k(context.tokens ?? 0)}/{k(context.window)}</Text>
+            <Text dimColor tabular>{k(figures.tokens)}/{k(context.window)}</Text>
           </Box>
           {cost ? <Text bold tabular>{costText(cost.cost)}</Text> : null}
           {model ? (
@@ -768,7 +778,8 @@ export const register: Register = on => {
     const { Box, Text, Button } = $.ui.resolve(e)
     await refreshCommandEffort($)
     const { context, rateLimits, startedAt } = await $.session.usage()
-    const pct = Math.round(context.percent ?? 0)
+    const figures = contextFigures(context)
+    const pct = Math.round(figures.percent)
     const color = levelColor(pct)
     const now = await $.clock.now()
     const rate = speedText(now)
@@ -784,7 +795,7 @@ export const register: Register = on => {
     )
     return (
       <Box flexDirection="column">
-        {row('context', `${pct}%   ${k(context.tokens ?? 0)} / ${k(context.window)}`, color)}
+        {row('context', `${pct}%   ${k(figures.tokens)} / ${k(context.window)}`, color)}
         {cost ? row('费用', costText(cost.cost)) : null}
         {rate ? row('速度', `${rate} tok/s`) : null}
         <Box flexDirection="row" columnGap={2}>

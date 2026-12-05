@@ -345,6 +345,32 @@ test('the band and the pane draw on every surface', async ($, on) => {
   }
 })
 
+test('the context figures hold their last value while the engine reports none', async ($, on) => {
+  wire($, on, 'https://api.deepseek.com/anthropic')
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const context = USAGE.context as { window: number; tokens?: number; percent?: number }
+  const full = { ...context }
+  try {
+    expect((await band.find({ type: 'Text', text: /^10%$/ }))?.text).toBeDefined()
+    // Between a window's responses the engine reports nothing; the band keeps the last figures.
+    delete context.tokens
+    delete context.percent
+    await band.redraw()
+    expect((await band.find({ type: 'Text', text: /^10%$/ }))?.text).toBeDefined()
+    expect((await band.find({ type: 'Text', text: /^102\.4k\/1M$/ }))?.text).toBeDefined()
+    // A new reading replaces them.
+    context.tokens = 50_000
+    context.percent = 5
+    await band.redraw()
+    expect((await band.find({ type: 'Text', text: /^5%$/ }))?.text).toBeDefined()
+    expect((await band.find({ type: 'Text', text: /^50k\/1M$/ }))?.text).toBeDefined()
+  } finally {
+    Object.assign(context, full)
+  }
+  await band.unmount()
+})
+
 test('/quota reads the three providers and the pane shows them', async ($, on) => {
   wire($, on, 'https://api.minimax.cn/anthropic')
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
