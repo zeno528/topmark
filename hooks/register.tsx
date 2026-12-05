@@ -700,7 +700,7 @@ export const register: Register = on => {
         {e.surface === 'terminal' && e.props.bodyColumns > 0 ? (
           <Text dimColor>{'─'.repeat(e.props.bodyColumns)}</Text>
         ) : null}
-        <Box flexDirection="row" columnGap={2} width={e.surface === 'terminal' ? e.props.bodyColumns : undefined}>
+        <Box flexDirection="row" columnGap={2} flexWrap="wrap" width={e.surface === 'terminal' ? e.props.bodyColumns : undefined}>
           <Box flexDirection="row" gap={1}>
             <Text dimColor>ctx</Text>
             <Text color={color} bold tabular>{pct}%</Text>
@@ -728,9 +728,9 @@ export const register: Register = on => {
             onPress={() => $.command.run({ command: 'commit' }).catch(() => $.ui.toast('commit 命令不可用'))}
           />
         </Box>
-        {/* columnGap, not gap: `gap` also spaces the lines a wrap makes. */}
-        <Box flexDirection="row" columnGap={2}>
-          <Box flexDirection="row">
+        {/* columnGap, not gap: `gap` also spaces the lines a wrap makes. A row wraps whole items, so a figure never splits. */}
+        <Box flexDirection="row" columnGap={2} flexWrap="wrap">
+          <Box flexDirection="row" flexWrap="wrap">
             {quotaProvider ? <Text>{`${quotaProvider} `}</Text> : null}
             {quotaParts.length > 0 ? (
               quotaParts.map(p => (
