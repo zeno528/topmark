@@ -221,8 +221,8 @@ const detectProvider = (baseUrl: string): string => {
 // The level the engine will send, in its own order (checked against 2.1.310):
 // the env var first — it outranks the settings, /effort says so — then the
 // per-model setting, then the top-level one. With none set the engine sends
-// the model's own default, which no setting names: the band stays blank until
-// a turn reports the level the request really carried.
+// the model's own default and its chip reads High (seen with no effort key in
+// any settings source), so the band shows `high` until a turn reports one.
 async function readEffort($: EngineInterface, modelId: string): Promise<string> {
   const env = (await $.env.get('CLAUDE_CODE_EFFORT_LEVEL'))?.toLowerCase() ?? ''
   // `unset` and `auto` turn the parameter off; they are not levels.
@@ -238,7 +238,7 @@ async function readEffort($: EngineInterface, modelId: string): Promise<string> 
   return (
     byModel?.effortLevel ??
     ((await $.settings.read({ key: 'effortLevel' })) as string | undefined) ??
-    ''
+    'high'
   )
 }
 
@@ -718,17 +718,22 @@ export const register: Register = on => {
     const now = await $.clock.now()
     const rate = speedText(now)
     const cost = quotaProvider === 'DeepSeek' ? await sessionCost($).catch(() => null) : null
+    // The desktop draws its own type scale and spacing steps: the labels step
+    // down, the groups spread and the rows centre. The terminal keeps its cells.
+    const desktop = e.surface === 'desktop'
+    const label = desktop ? { size: 'caption' as const } : {}
+    const spread = desktop ? { alignItems: 'center' as const, columnGap: 'lg' as const } : { columnGap: 2 }
     return (
-      <Box flexDirection="column">
+      <Box flexDirection="column" rowGap={desktop ? 'xs' : 0}>
         {/* Text glyphs break in the desktop's proportional font; the rule is terminal-only. */}
         {e.surface === 'terminal' && e.props.bodyColumns > 0 ? (
           <Text dimColor>{'─'.repeat(e.props.bodyColumns)}</Text>
         ) : null}
-        <Box flexDirection="row" columnGap={2} flexWrap="wrap" width={e.surface === 'terminal' ? e.props.bodyColumns : undefined}>
+        <Box flexDirection="row" {...spread} flexWrap="wrap" width={e.surface === 'terminal' ? e.props.bodyColumns : undefined}>
           <Box flexDirection="row" gap={1}>
-            <Text dimColor>ctx</Text>
+            <Text dimColor {...label}>ctx</Text>
             <Text color={color} bold tabular>{pct}%</Text>
-            <Text dimColor tabular>{k(figures.tokens)}/{k(context.window)}</Text>
+            <Text dimColor tabular {...label}>{k(figures.tokens)}/{k(context.window)}</Text>
           </Box>
           {cost ? <Text bold tabular>{costText(cost.cost)}</Text> : null}
           {model ? (
@@ -741,7 +746,7 @@ export const register: Register = on => {
           {rate ? (
             <Box flexDirection="row" gap={1}>
               <Text tabular>{rate}</Text>
-              <Text dimColor>tok/s</Text>
+              <Text dimColor {...label}>tok/s</Text>
             </Box>
           ) : null}
           <Box flexGrow={1} />
@@ -760,7 +765,7 @@ export const register: Register = on => {
           />
         </Box>
         {/* columnGap, not gap: `gap` also spaces the lines a wrap makes. A row wraps whole items, so a figure never splits. */}
-        <Box flexDirection="row" columnGap={2} flexWrap="wrap">
+        <Box flexDirection="row" {...spread} flexWrap="wrap">
           <Box flexDirection="row" flexWrap="wrap">
             {quotaProvider ? <Text>{`${quotaProvider} `}</Text> : null}
             {quotaParts.length > 0 ? (
@@ -773,10 +778,10 @@ export const register: Register = on => {
               <Text dimColor>…</Text>
             )}
           </Box>
-          {cwd ? <Text dimColor>📁 {cwd.replace(/^\/Users\/[^/]+/, '~')}</Text> : null}
+          {cwd ? <Text dimColor {...label}>📁 {cwd.replace(/^\/Users\/[^/]+/, '~')}</Text> : null}
           {branch || added > 0 || removed > 0 ? (
             <Box flexDirection="row" gap={1}>
-              {branch ? <Text dimColor>{branch}{dirty ? '*' : ''}</Text> : null}
+              {branch ? <Text dimColor {...label}>{branch}{dirty ? '*' : ''}</Text> : null}
               {diffCounter($, e, 'totalAdded', added, now)}
               {diffCounter($, e, 'totalRemoved', removed, now)}
             </Box>
@@ -805,6 +810,68 @@ export const register: Register = on => {
       .filter(([, n]) => n > 0)
       .map(([s, n]) => `${n} ${s === 'completed' ? 'done' : s}`)
       .join(' · ')
+    if (e.surface === 'desktop') {
+      // No cells to line labels up in: a row is its label at the leading edge
+      // and its value at the trailing one, and the figure the pane leads with
+      // is set larger than the rows under it.
+      const kv = (label: string, value: JSX.Element) => (
+        <Box flexDirection="row" alignItems="center" justifyContent="space-between" columnGap="sm">
+          <Text dimColor size="footnote">{label}</Text>
+          {/* A long value shrinks and wraps; it must not push the row past the pane's edge. */}
+          <Box flexDirection="row" alignItems="center" justifyContent="flex-end" gap={1} flexShrink={1} minWidth={0}>{value}</Box>
+        </Box>
+      )
+      return (
+        <Box flexDirection="column" rowGap="md">
+          <Box flexDirection="column" rowGap="xs">
+            {kv('context', (
+              <Box flexDirection="row" alignItems="center" gap={1}>
+                <Text color={color} weight="bold" tabular>{pct}%</Text>
+                <Text dimColor size="footnote" tabular>{k(figures.tokens)} / {k(context.window)}</Text>
+              </Box>
+            ))}
+            {cost ? kv('费用', <Text tabular>{costText(cost.cost)}</Text>) : null}
+            {rate ? kv('速度', <Text tabular>{`${rate} tok/s`}</Text>) : null}
+            {ttft !== null ? kv('TTFT', <Text tabular>{`${(ttft / 1000).toFixed(1)}s`}</Text>) : null}
+            {kv('model', (
+              <Box flexDirection="row" alignItems="center" gap={1}>
+                <Text color="cyan">{model || 'n/a'}</Text>
+                {effort ? <Text dimColor>·</Text> : null}
+                {effort ? <Text color={effortColor(effort)}>{effort}</Text> : null}
+              </Box>
+            ))}
+            {kv('activity', <Text tabular>{`${mins}m · ${turns} turns · ${tools} tools`}</Text>)}
+            {tally ? kv('agents', <Text>{tally}</Text>) : null}
+          </Box>
+          <Box flexDirection="column" rowGap="xs">
+            {kv('branch', <Text>{branch ? `${branch}${dirty ? ' (dirty)' : ''}` : 'not a repo'}</Text>)}
+            {branch || added > 0 || removed > 0 ? kv('diff', (
+              <Box flexDirection="row" alignItems="center" gap={1}>
+                {diffCounter($, e, 'totalAdded', added, now)}
+                {diffCounter($, e, 'totalRemoved', removed, now)}
+              </Box>
+            )) : null}
+            {limits ? kv('limits', <Text>{limits}</Text>) : null}
+          </Box>
+          <Box flexDirection="column" rowGap="xs">
+            <Text dimColor size="caption">用量</Text>
+            <Box flexDirection="row" flexWrap="wrap">
+              {quotaProvider ? <Text>{`${quotaProvider}  `}</Text> : null}
+              {quotaParts.map(p => (
+                <Text color={p.tone ? toneColor(p.tone) : undefined} dimColor={p.dim}>{p.text}</Text>
+              ))}
+            </Box>
+            <Button
+              key="refresh"
+              label="刷新用量"
+              onPress={async () => {
+                await refreshQuota($, true)
+              }}
+            />
+          </Box>
+        </Box>
+      )
+    }
     const rule = '─'.repeat(Math.max(12, Math.min(e.props.bodyColumns - 2, 60)))
     // A fixed-width label Box, not padded spaces: the desktop's proportional font
     // gives padded labels different widths, so the values would not line up.
@@ -825,9 +892,12 @@ export const register: Register = on => {
         {ttft !== null ? row('TTFT', `${(ttft / 1000).toFixed(1)}s`) : null}
         <Box flexDirection="row" columnGap={2}>
           {labelCell('model')}
-          <Text color="cyan">{model || 'n/a'}</Text>
-          {effort ? <Text dimColor>·</Text> : null}
-          {effort ? <Text color={effortColor(effort)}>{effort}</Text> : null}
+          {/* The dot and the level hug the model; the row's columnGap would spread them. */}
+          <Box flexDirection="row" gap={1}>
+            <Text color="cyan">{model || 'n/a'}</Text>
+            {effort ? <Text dimColor>·</Text> : null}
+            {effort ? <Text color={effortColor(effort)}>{effort}</Text> : null}
+          </Box>
         </Box>
         {row('activity', `${mins}m   turns ${turns}   tools ${tools}`)}
         {tally ? row('agents', tally) : null}

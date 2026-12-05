@@ -396,6 +396,27 @@ test('the band and the pane draw on every surface', async ($, on) => {
   }
 })
 
+test('the desktop steps its type down and the terminal keeps one size', async ($, on) => {
+  wire($, on, 'https://api.deepseek.com/anthropic')
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await band.find({ type: 'Text', text: /^ctx$/ }))?.props.size).toBe('caption')
+  await band.unmount()
+
+  // Every row is a label at the leading edge and its value at the trailing one,
+  // the context figure the heaviest of them.
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await pane.find({ type: 'Text', text: /^context$/ }))?.props.size).toBe('footnote')
+  expect((await pane.find({ type: 'Text', text: /^10%$/ }))?.props.weight).toBe('bold')
+  expect((await pane.find({ type: 'Text', text: /^102\.4k \/ 1M$/ }))?.props.size).toBe('footnote')
+  await pane.unmount()
+
+  const terminal = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await terminal.find({ type: 'Text', text: /^ctx$/ }))?.props.size).toBeUndefined()
+  await terminal.unmount()
+})
+
 test('the context figures hold their last value while the engine reports none', async ($, on) => {
   wire($, on, 'https://api.deepseek.com/anthropic')
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
@@ -559,14 +580,16 @@ test('the band reads the level the settings key by the lower-cased model id', as
   await band.unmount()
 })
 
-test('the band invents no level before the first turn', async ($, on) => {
-  // Nothing sets a level: the engine sends the model's own default, which no
-  // setting names, so the band shows none until a turn reports one.
+test('the band shows the engine default before the first turn', async ($, on) => {
+  // Nothing sets a level: the engine sends the model's default and its own
+  // chip reads High, so the band shows `high` until a turn reports one.
   wire($, on, 'https://api.deepseek.com/anthropic', undefined, undefined, undefined, {})
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 
   const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect(await band.find({ type: 'Text', text: /^(low|medium|high|xhigh|max)$/ })).toBeUndefined()
+  const level = await band.find({ type: 'Text', text: /^high$/ })
+  expect(level?.text).toBeDefined()
+  expect(level?.props.color).toBe('blue')
   await band.unmount()
 })
 

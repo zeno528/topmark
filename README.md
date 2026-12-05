@@ -84,10 +84,9 @@ settles, they are read in the engine's own order (checked against 2.1.310):
 `CLAUDE_CODE_EFFORT_LEVEL` first, since it outranks the settings, then
 `modelSettings.<model>.effortLevel` (the engine keys it by the lower-cased
 model id, with or without the `[1M]` suffix), then the top-level
-`effortLevel`. A switch — `/model` above all — shows up at once instead of
-at the next turn's first chunk. With none of them set the engine sends the
-model's own default, which no setting names, so the band shows no level until
-a turn reports the one it really sent; the HUD never guesses one. `max` is
+`effortLevel`, then `high` — what the engine's own chip reads when nothing
+is set and it sends the model's default. So a switch — `/model` above all —
+shows up at once instead of at the next turn's first chunk. `max` is
 session-only in 2.1.310 and is never saved in settings: the HUD keeps it from
 the `/effort` or `/model` confirmation in the session transcript, re-read on
 render after the panel closes, until another confirmed level or `auto`
