@@ -448,15 +448,17 @@ test('/quota reads the three providers and the pane shows them', async ($, on) =
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
 
   const answer = await $.command.run({ command: 'quota', args: '' })
-  expect(answer.text).toContain('MiniMax: 5h 剩63%')
+  expect(answer.text).toContain('剩余 5小时 63%')
   expect(answer.text).toContain('(1h5m)')
   expect(answer.text).toContain('(4d12h)')
 
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect((await pane.find({ type: 'Text', text: /MiniMax/ }))?.text).toBeDefined()
+  // No provider name anywhere: one heading, then the windows.
+  expect(await pane.find({ type: 'Text', text: /MiniMax/ })).toBeUndefined()
+  expect((await pane.find({ type: 'Text', text: /^剩余 $/ }))?.text).toBeDefined()
   // The percentage carries the tone, the label and countdown do not.
   expect((await pane.find({ type: 'Text', text: /^63%$/ }))?.props.color).toBe('green')
-  expect((await pane.find({ type: 'Text', text: /^5h 剩$/ }))?.props.color).toBeUndefined()
+  expect((await pane.find({ type: 'Text', text: /^5小时 $/ }))?.props.color).toBeUndefined()
   await pane.unmount()
 })
 
@@ -467,7 +469,7 @@ test('the current config decides which provider is queried', async ($, on) => {
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   const answer = await $.command.run({ command: 'quota', args: '' })
 
-  expect(answer.text).toContain('DeepSeek: 余额 ¥5.57')
+  expect(answer.text).toContain('剩余 ¥5.57')
   expect(asked).toEqual(['https://api.deepseek.com/user/balance'])
 })
 
@@ -481,7 +483,7 @@ test('a provider switch during a request discards the old answer', async ($, on)
   baseUrl = 'https://api.deepseek.com/anthropic'
   const pending = $.command.run({ command: 'quota', args: '' })
   await clock.advance(1_000)
-  expect((await pending).text).toContain('DeepSeek: 余额 ¥5.57')
+  expect((await pending).text).toContain('剩余 ¥5.57')
 })
 
 test('a quota refresh keeps the last answer on screen', async ($, on) => {
@@ -674,7 +676,8 @@ test('a settings file changed outside the terminal is followed at once', async (
   await band.redraw()
   expect((await band.find({ type: 'Text', text: /^deepseek-flash$/ }))?.text).toBeDefined()
   expect((await band.find({ type: 'Text', text: /^high$/ }))?.text).toBeDefined()
-  expect((await band.find({ type: 'Text', text: /^DeepSeek/ }))?.text).toBeDefined()
+  // The band names no provider; the heading and the figures follow the switch.
+  expect(await band.find({ type: 'Text', text: /^DeepSeek/ })).toBeUndefined()
   expect((await band.find({ type: 'Text', text: /^¥5\.57$/ }))?.text).toBeDefined()
   await band.unmount()
 })
@@ -995,8 +998,8 @@ test('Zhipu shows a capitalised level and no run count', async ($, on) => {
 
   const answer = await $.command.run({ command: 'quota', args: '' })
   // The same row shape as MiniMax: labelled windows with countdowns.
-  expect(answer.text).toContain('5小时 剩63% (1h5m)')
-  expect(answer.text).toContain('每周 剩84% (4d12h)')
+  expect(answer.text).toContain('5小时 63% (1h5m)')
+  expect(answer.text).toContain('每周 84% (4d12h)')
   expect(answer.text).toContain('[Pro]')
   expect(answer.text).not.toContain('次')
 })
@@ -1009,7 +1012,7 @@ test('the band shows the active provider usage', async ($, on) => {
   // Only the figure is coloured; the words around it are not.
   const amount = await band.find({ type: 'Text', text: /^¥5\.57$/ })
   expect(amount?.props.color).toBe('green')
-  expect((await band.find({ type: 'Text', text: /^余额 $/ }))?.props.color).toBeUndefined()
+  expect((await band.find({ type: 'Text', text: /^剩余 $/ }))?.props.color).toBeUndefined()
   await band.unmount()
 })
 

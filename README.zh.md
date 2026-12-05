@@ -13,7 +13,7 @@ Claude Code 的 mod。它在输入框上方绘制两行 HUD，并提供 `/hud` �
 ```
 ──────────────────────────────────────
 ctx 42% 84k/200k   MiniMax-M3.1-Flash · max   31 tok/s
-MiniMax 5h 78% (30m) · 周 53% (15h) [Pro]   📁 ~/project   feature/x* +16 -3
+剩余 5小时 78% (30m) · 每周 53% (15h) [Pro]   📁 ~/project   feature/x* +16 -3
 ```
 
 - `ctx` —— 上下文窗口占用率，低于 60% 绿色，60%–85% 黄色，85% 以上红色。

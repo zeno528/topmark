@@ -379,6 +379,9 @@ function refreshGit($: EngineInterface): Promise<void> {
 
 const toneOf = (left: number): Tone => (left <= 10 ? 'bad' : left <= 30 ? 'warn' : 'ok')
 
+// One heading for all three providers: every figure under it is what is left.
+const QUOTA_TITLE: QuotaPart = { text: '剩余 ', dim: true }
+
 async function fetchMiniMax($: EngineInterface, key: string): Promise<{ parts: QuotaPart[] }> {
   try {
     const res = await $.http.fetch('https://api.minimax.cn/v1/token_plan/remains', {
@@ -394,9 +397,10 @@ async function fetchMiniMax($: EngineInterface, key: string): Promise<{ parts: Q
     const week = m.current_weekly_remaining_percent ?? 0
     return {
       parts: [
-        { text: '5h 剩' },
+        QUOTA_TITLE,
+        { text: '5小时 ' },
         { text: `${five}%`, tone: toneOf(five) },
-        { text: ` (${countdownMinutes(m.remains_time ?? 0)}) · 周 剩` },
+        { text: ` (${countdownMinutes(m.remains_time ?? 0)}) · 每周 ` },
         { text: `${week}%`, tone: toneOf(week) },
         { text: ` (${countdownHours(m.weekly_remains_time ?? 0)})` },
       ],
@@ -418,7 +422,7 @@ async function fetchDeepSeek($: EngineInterface, key: string): Promise<{ parts: 
     if (!b) return { parts: [{ text: '无余额数据', dim: true }] }
     return {
       parts: [
-        { text: '余额 ' },
+        QUOTA_TITLE,
         { text: `¥${b.total_balance}`, tone: body.is_available === false ? 'bad' : 'ok' },
         { text: ` (充值 ¥${b.topped_up_balance} / 赠金 ¥${b.granted_balance})`, dim: true },
       ],
@@ -456,25 +460,25 @@ async function fetchZhipu($: EngineInterface, key: string): Promise<{ parts: Quo
     const limits = (body.data?.limits ?? [])
       .filter(l => l.type === 'TOKENS_LIMIT')
       .sort((a, b) => (a.nextResetTime ?? Infinity) - (b.nextResetTime ?? Infinity))
-    const parts: QuotaPart[] = []
+    const windows: QuotaPart[] = []
     const now = Date.now()
     for (const l of limits) {
       const left = Math.round(100 - (l.percentage ?? 0))
-      if (parts.length) parts.push({ text: ' · ' })
-      parts.push({ text: `${zhipuWindowLabel(l)} 剩` })
-      parts.push({ text: `${left}%`, tone: toneOf(left) })
+      if (windows.length) windows.push({ text: ' · ' })
+      windows.push({ text: `${zhipuWindowLabel(l)} ` })
+      windows.push({ text: `${left}%`, tone: toneOf(left) })
       if (l.nextResetTime !== undefined) {
         const ms = l.nextResetTime - now
         // Same precision as MiniMax: minutes inside a day, hours beyond it.
-        parts.push({ text: ` (${ms <= 86400000 ? countdownMinutes(ms) : countdownHours(ms)})` })
+        windows.push({ text: ` (${ms <= 86400000 ? countdownMinutes(ms) : countdownHours(ms)})` })
       }
     }
     // Levels come as `lite`, `pro`, `max`: the badge reads better capitalised.
     if (body.data?.level) {
       const level = body.data.level
-      parts.push({ text: ` [${level[0].toUpperCase()}${level.slice(1)}]`, dim: true })
+      windows.push({ text: ` [${level[0].toUpperCase()}${level.slice(1)}]`, dim: true })
     }
-    return { parts: parts.length ? parts : [{ text: '无配额数据', dim: true }] }
+    return { parts: windows.length ? [QUOTA_TITLE, ...windows] : [{ text: '无配额数据', dim: true }] }
   } catch (e) {
     return { parts: [{ text: `查询失败: ${errText(e)}`, tone: 'bad' }] }
   }
@@ -710,7 +714,7 @@ export const register: Register = on => {
   on('command.run', { command: 'quota' }, async $ => {
     await refreshQuota($, true)
     await $.ui.open({ id: PANE, title: 'Session' })
-    return { text: `${quotaProvider ? `${quotaProvider}: ` : ''}${quotaText}` }
+    return { text: quotaText }
   })
 
   // A dialog command answers after `command.run` returned, and nothing redraws
@@ -820,12 +824,9 @@ export const register: Register = on => {
         {/* columnGap, not gap: `gap` also spaces the lines a wrap makes. A row wraps whole items, so a figure never splits. */}
         <Box flexDirection="row" {...spread} flexWrap="wrap">
           <Box flexDirection="row" flexWrap="wrap">
-            {quotaProvider ? <Text>{`${quotaProvider} `}</Text> : null}
             {quotaParts.length > 0 ? (
               quotaParts.map(p => (
-                <Text color={p.tone ? toneColor(p.tone) : undefined} dimColor={p.dim}>
-                  {quotaProvider === 'MiniMax' && !p.tone ? p.text.replace(/ 剩$/, ' ') : p.text}
-                </Text>
+                <Text color={p.tone ? toneColor(p.tone) : undefined} dimColor={p.dim}>{p.text}</Text>
               ))
             ) : (
               <Text dimColor>…</Text>
@@ -909,7 +910,6 @@ export const register: Register = on => {
           <Box flexDirection="column" rowGap="xs">
             <Text dimColor size="caption">用量</Text>
             <Box flexDirection="row" flexWrap="wrap">
-              {quotaProvider ? <Text>{`${quotaProvider}  `}</Text> : null}
               {quotaParts.map(p => (
                 <Text color={p.tone ? toneColor(p.tone) : undefined} dimColor={p.dim}>{p.text}</Text>
               ))}
@@ -967,7 +967,6 @@ export const register: Register = on => {
         <Box flexDirection="row" columnGap={2}>
           {labelCell('用量')}
           <Box flexDirection="row">
-            {quotaProvider ? <Text>{`${quotaProvider}  `}</Text> : null}
             {quotaParts.map(p => (
               <Text color={p.tone ? toneColor(p.tone) : undefined} dimColor={p.dim}>
                 {p.text}
