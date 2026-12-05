@@ -274,9 +274,11 @@ async function readConfig($: EngineInterface): Promise<Config> {
 // A folder that is not a repository answers with an error; that is not this
 // mod's problem, so the band simply leaves the branch out.
 async function readGit($: EngineInterface) {
+  let inRepo = false
   try {
     const root = await $.process.run(['git', 'rev-parse', '--show-toplevel'])
     if (root.exitCode !== 0) throw new Error('not a repository')
+    inRepo = true
     const gitRoot = root.stdout.trim()
     const [status, diff, untracked] = await Promise.all([
       $.process.run(['git', 'status', '--porcelain', '--branch'], { cwd: gitRoot }),
@@ -328,10 +330,13 @@ async function readGit($: EngineInterface) {
     added = nextAdded
     removed = nextRemoved - adjustment
   } catch {
-    branch = null
-    dirty = false
-    added = 0
-    removed = 0
+    // Not a repository is an answer; any later failure keeps the last figures for the next tick.
+    if (!inRepo) {
+      branch = null
+      dirty = false
+      added = 0
+      removed = 0
+    }
   }
 }
 
@@ -364,9 +369,9 @@ async function fetchMiniMax($: EngineInterface, key: string): Promise<{ parts: Q
     const week = m.current_weekly_remaining_percent ?? 0
     return {
       parts: [
-        { text: '5小时 剩' },
+        { text: '5h 剩' },
         { text: `${five}%`, tone: toneOf(five) },
-        { text: ` (${countdownMinutes(m.remains_time ?? 0)}) · 每周 剩` },
+        { text: ` (${countdownMinutes(m.remains_time ?? 0)}) · 周 剩` },
         { text: `${week}%`, tone: toneOf(week) },
         { text: ` (${countdownHours(m.weekly_remains_time ?? 0)})` },
       ],
@@ -466,6 +471,8 @@ async function refreshQuota($: EngineInterface, force: boolean) {
     // Same provider and a fresh answer: nothing to pay for.
     if (!force && sig === quotaSig && Date.now() - quotaAt < QUOTA_TTL_MS) return
 
+    // A refresh of the same provider keeps its last answer on screen; a first read or a switch does not.
+    const keep = sig === quotaSig && quotaParts.length > 0
     quotaSig = sig
     quotaProvider = cfg.provider
     try {
@@ -479,8 +486,10 @@ async function refreshQuota($: EngineInterface, force: boolean) {
       } else if (!cfg.token) {
         setQuota([{ text: 'settings.json 未设置密钥', dim: true }])
       } else {
-        setQuota([{ text: '查询中…', dim: true }])
-        $.ui.invalidate('ui.render')
+        if (!keep) {
+          setQuota([{ text: '查询中…', dim: true }])
+          $.ui.invalidate('ui.render')
+        }
         const answer =
           cfg.provider === 'MiniMax'
             ? await fetchMiniMax($, cfg.token)

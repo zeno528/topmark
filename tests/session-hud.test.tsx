@@ -350,7 +350,7 @@ test('/quota reads the three providers and the pane shows them', async ($, on) =
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
 
   const answer = await $.command.run({ command: 'quota', args: '' })
-  expect(answer.text).toContain('MiniMax: 5小时 剩63%')
+  expect(answer.text).toContain('MiniMax: 5h 剩63%')
   expect(answer.text).toContain('(1h5m)')
   expect(answer.text).toContain('(4d12h)')
 
@@ -358,7 +358,7 @@ test('/quota reads the three providers and the pane shows them', async ($, on) =
   expect((await pane.find({ type: 'Text', text: /MiniMax/ }))?.text).toBeDefined()
   // The percentage carries the tone, the label and countdown do not.
   expect((await pane.find({ type: 'Text', text: /^63%$/ }))?.props.color).toBe('green')
-  expect((await pane.find({ type: 'Text', text: /^5小时 剩$/ }))?.props.color).toBeUndefined()
+  expect((await pane.find({ type: 'Text', text: /^5h 剩$/ }))?.props.color).toBeUndefined()
   await pane.unmount()
 })
 
@@ -384,6 +384,29 @@ test('a provider switch during a request discards the old answer', async ($, on)
   const pending = $.command.run({ command: 'quota', args: '' })
   await clock.advance(1_000)
   expect((await pending).text).toContain('DeepSeek: 余额 ¥5.57')
+})
+
+test('a quota refresh keeps the last answer on screen', async ($, on) => {
+  let slow = false
+  const clock = wire($, on, 'https://api.minimax.cn/anthropic', async url => {
+    if (slow && url.includes('minimax')) await clock.sleep(1_000)
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await band.find({ type: 'Text', text: /^63%$/ }))?.text).toBeDefined()
+
+  slow = true
+  const pending = $.command.run({ command: 'quota', args: '' })
+  await band.redraw()
+  // The refresh is still in flight: the old figures stay, no placeholder takes their place.
+  expect((await band.find({ type: 'Text', text: /^63%$/ }))?.text).toBeDefined()
+  expect(await band.find({ type: 'Text', text: /查询中/ })).toBeUndefined()
+  await clock.advance(1_000)
+  await pending
+  await band.redraw()
+  expect((await band.find({ type: 'Text', text: /^63%$/ }))?.text).toBeDefined()
+  await band.unmount()
 })
 
 test('the band shows the working tree diff', async ($, on) => {
@@ -601,6 +624,27 @@ test('a failed or truncated git diff is not reported as a clean repository', asy
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
   expect(await band.find({ type: 'Text', text: /^main/ })).toBeUndefined()
+  await band.unmount()
+})
+
+test('a failed git read keeps the last figures', async ($, on) => {
+  const clock = wire($, on, 'https://api.deepseek.com/anthropic')
+  let broken = false
+  on('process.run', (_: any, e: any) => {
+    const result = gitResult(e.argv, '12\t3\tsrc/a.ts\n', '## main...origin/main\n M src/a.ts\n')
+    if (broken && e.argv.includes('--numstat')) result.isStdoutTruncated = true
+    return { value: result }
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await band.find({ type: 'Text', text: /^main/ }))?.text).toBeDefined()
+  expect((await band.find({ in: 'diff-totalAdded', type: 'Text' }))?.text).toBe('+12')
+
+  broken = true
+  await clock.advance(2_000)
+  await band.redraw()
+  expect((await band.find({ type: 'Text', text: /^main/ }))?.text).toBeDefined()
+  expect((await band.find({ in: 'diff-totalAdded', type: 'Text' }))?.text).toBe('+12')
   await band.unmount()
 })
 

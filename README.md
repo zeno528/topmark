@@ -14,7 +14,7 @@ Above the prompt, two rows under a dim rule:
 ```
 ──────────────────────────────────────
 ctx 42% 84k/200k   MiniMax-M3.1-Flash · max   31 tok/s
-MiniMax 5小时 78% (30m) · 每周 53% (15h) [Pro]   📁 ~/project   feature/x* +16 -3
+MiniMax 5h 78% (30m) · 周 53% (15h) [Pro]   📁 ~/project   feature/x* +16 -3
 ```
 
 - `ctx` — the context window's fill, green under 60%, yellow to 85%, red above.
