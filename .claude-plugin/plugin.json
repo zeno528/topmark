@@ -1,6 +1,6 @@
 {
   "name": "session-hud",
-  "version": "0.2.1",
+  "version": "0.2.4",
   "description": "Context fill, cost and git branch above the prompt, with a /hud pane",
   "author": { "name": "zwf" },
   "homepage": "https://github.com/zeno528/session-hud",

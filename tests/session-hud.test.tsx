@@ -284,6 +284,56 @@ test('a subagent step does not replace the main loop speed', async ($, on) => {
   await band.unmount()
 })
 
+test('the pane shows how long the last request waited for its first token', async ($, on) => {
+  const clock = wire($, on, 'https://api.deepseek.com/anthropic')
+  mock.store(on)
+  on('session.id', () => ({ value: 'ttft-test' }))
+  on('turn.step', async function* (_: any, e: any) {
+    await clock.advance(1_200)
+    yield { kind: 'text', index: 0, text: 'hi' }
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: {
+      model: 'deepseek-flash', input_tokens: 10, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 8,
+    } }
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  const stream = $.turn.step({ turnId: 't', index: 0, model: 'deepseek-flash', messageCount: 1 })
+  while (!(await stream.next()).done) {}
+  await clock.settle()
+  const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await pane.find({ type: 'Text', text: /^1\.2s$/ }))?.text).toBeDefined()
+  await pane.unmount()
+})
+
+test('the band opens the HUD pane from its own button', async ($, on) => {
+  let opened: string | null = null
+  const clock = wire($, on, 'https://api.deepseek.com/anthropic', undefined, undefined, undefined, undefined, undefined,
+    id => { opened = id })
+  mock.store(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await band.find({ key: 'hud' }))?.text).toBe('HUD')
+  await band.press({ key: 'hud' })
+  expect(opened).toBe('hud')
+  await band.unmount()
+})
+
+test('the pane counts the session agents by status', async ($, on) => {
+  const clock = wire($, on, 'https://api.deepseek.com/anthropic')
+  mock.store(on)
+  const agent = (id: string, status: string) => ({
+    id, description: id, type: 'Explore', status, kind: 'local_agent', taskStatus: 'running',
+    label: id, startTime: 0, cwd: '/', tokenCount: 1_200, tokenSamples: [1_200], hasRow: true,
+  })
+  on('agent.list', () => ({ value: [agent('a1', 'running'), agent('a2', 'waiting'), agent('a3', 'completed')] }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await pane.find({ type: 'Text', text: /1 running · 1 waiting · 1 done/ }))?.text).toBeDefined()
+  await pane.unmount()
+})
+
 // The world beneath the plugin: no session, no tool, no network.
 function wire(
   $: any,
@@ -294,9 +344,10 @@ function wire(
   readModelSettings: () => Record<string, unknown> = () => ({}),
   env: Record<string, string> = { CLAUDE_CODE_EFFORT_LEVEL: 'max' },
   readMessages: () => { role: 'user'; text: string; toolUses: [] }[] = () => [],
+  onOpen?: (id: string) => void,
 ) {
   on('command.register', () => ({ value: {} }))
-  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.open', (_: any, e: any) => { onOpen?.(e.id); return { value: { isPlaced: true } } })
   on('session.start', (_, e: any) => ({ cwd: e.cwd }))
   on('session.usage', () => ({ value: USAGE }))
   on('session.model', () => ({ value: readModel() }))

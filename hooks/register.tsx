@@ -67,6 +67,8 @@ let speed: number | null = null
 let liveTokens = 0
 let liveSince: number | null = null
 let speedAskedAt = 0
+// The wait before the first token of the last finished main-loop step, in ms.
+let ttft: number | null = null
 
 let quotaProvider = ''
 let quotaText = ''
@@ -567,6 +569,7 @@ export const register: Register = on => {
     sessionMax = false
     speed = null
     liveSince = null
+    ttft = null
     effortOutput = ''
     effortMessagesKey = ''
     model = await $.session.model()
@@ -600,7 +603,7 @@ export const register: Register = on => {
     effort = e.effort === undefined ? effort : String(e.effort)
     const config = await readConfig($).catch(() => null)
     const tracked = config?.provider === 'DeepSeek' ? await sessionCost($).catch(() => null) : null
-    const started = tracked ? await $.clock.now() : 0
+    const started = await $.clock.now()
     const stream = next(e)
     // Locals, so a subagent's step ending cannot cut this one's measurement short.
     let tokens = 0
@@ -623,6 +626,7 @@ export const register: Register = on => {
         yield chunk
       }
       const result = await stream.result
+      if (since !== null) ttft = since - started
       const ended = await $.clock.now()
       if (since !== null && ended > since) {
         // A gateway that reports no usage keeps the estimate.
@@ -741,6 +745,13 @@ export const register: Register = on => {
           ) : null}
           <Box flexGrow={1} />
           <Button
+            key="hud"
+            variant="secondary"
+            label="HUD"
+            // Not $.command.run('hud'): a press never reached the plugin's own command hook.
+            onPress={() => $.ui.open({ id: PANE, title: 'Session' }).catch(() => $.ui.toast('HUD 面板打不开'))}
+          />
+          <Button
             key="commit"
             variant="secondary"
             label="Commit"
@@ -786,6 +797,13 @@ export const register: Register = on => {
     const cost = quotaProvider === 'DeepSeek' ? await sessionCost($).catch(() => null) : null
     const mins = Math.max(0, Math.round((now - startedAt) / 60000))
     const limits = rateLimits.map(r => `${r.kind} 剩${Math.round(100 - r.percentUsed)}%`).join('   ')
+    // A read of the engine's own agent rows; the main loop never waits on it.
+    const agents = await $.agent.list().catch(() => [])
+    const tally = ['pending', 'running', 'waiting', 'idle', 'completed', 'failed', 'killed']
+      .map(s => [s, agents.filter(a => a.status === s).length] as const)
+      .filter(([, n]) => n > 0)
+      .map(([s, n]) => `${n} ${s === 'completed' ? 'done' : s}`)
+      .join(' · ')
     const rule = '─'.repeat(Math.max(12, Math.min(e.props.bodyColumns - 2, 60)))
     const row = (label: string, value: string, rowColor?: string) => (
       <Box flexDirection="row" columnGap={2}>
@@ -798,6 +816,7 @@ export const register: Register = on => {
         {row('context', `${pct}%   ${k(figures.tokens)} / ${k(context.window)}`, color)}
         {cost ? row('费用', costText(cost.cost)) : null}
         {rate ? row('速度', `${rate} tok/s`) : null}
+        {ttft !== null ? row('TTFT', `${(ttft / 1000).toFixed(1)}s`) : null}
         <Box flexDirection="row" columnGap={2}>
           <Text dimColor>{'model'.padEnd(8)}</Text>
           <Text color="cyan">{model || 'n/a'}</Text>
@@ -805,6 +824,7 @@ export const register: Register = on => {
           {effort ? <Text color={effortColor(effort)}>{effort}</Text> : null}
         </Box>
         {row('activity', `${mins}m   turns ${turns}   tools ${tools}`)}
+        {tally ? row('agents', tally) : null}
         {row('branch', branch ? `${branch}${dirty ? ' (dirty)' : ''}` : 'not a repo')}
         {branch || added > 0 || removed > 0 ? (
           <Box flexDirection="row" columnGap={2}>

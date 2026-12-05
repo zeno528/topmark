@@ -43,7 +43,8 @@ MiniMax 5h 78% (30m) · 周 53% (15h) [Pro]   📁 ~/project   feature/x* +16 -3
 - the branch, with `*` when the working tree has uncommitted changes, beside
   the folder on the second row.
 - a `Commit` button in the top-right corner that runs `/commit` (your own
-  commit skill; the button reports a toast when no such command exists).
+  commit skill; the button reports a toast when no such command exists), and a
+  `HUD` button beside it that opens the `/hud` pane.
 - `+16 -3` — lines added and removed in the working tree, green and red, as
   Git counts them: tracked files are compared with `HEAD` (including staged
   changes), and non-ignored untracked files are counted as new files. Binary
@@ -72,8 +73,9 @@ It follows the config: switch the profile that rewrites `settings.json` and the
 row switches with it, within one turn or one 30-second tick. The same row carries the folder, the branch and the diff.
 
 The `/hud` pane shows the same figures in full, plus the session's turn count,
-tool call count, uptime, rate-limit windows, and the working tree's diff on
-its `diff` row.
+tool call count, uptime, rate-limit windows, the working tree's diff on its
+`diff` row, the last request's wait for its first token on its `TTFT` row, and
+the session's agents by status on its `agents` row.
 
 The model and effort come from the `turn.step` event, so they are the ones the
 actual request used — after any silent downgrade the engine applies for the
