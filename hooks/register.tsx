@@ -64,11 +64,8 @@ let effortOutput = ''
 let effortMessagesKey = ''
 // A command dialog (`/model`, `/effort`) is open, or was since the last change.
 let dialogOpen = false
-// Token speed: the last finished step's tok/s, and the step streaming now.
+// Token speed: the last finished step's tok/s. None is shown while a step streams.
 let speed: number | null = null
-let liveTokens = 0
-let liveSince: number | null = null
-let speedAskedAt = 0
 // The wait before the first token of the last finished main-loop step, in ms.
 let ttft: number | null = null
 
@@ -111,15 +108,15 @@ function saveCost($: EngineInterface, id: string, cost: Cost) {
 
 const costText = (cost: Cost) => `预估 ¥${cost.amount.toFixed(2)}`
 
-// A streaming step has no usage yet, so its tokens are estimated from the
-// chunks: a CJK character ≈1 token, anything else ≈4 characters a token.
+// A step that reports no usage falls back to its chunks: a CJK character ≈1
+// token, anything else ≈4 characters a token.
 const CJK = /[\u3400-\u9fff\uf900-\ufaff]/g
 const estimateTokens = (text: string) => {
   const cjk = text.match(CJK)?.length ?? 0
   return cjk + (text.length - cjk) / 4
 }
 
-// `~` marks the live estimate; once the step settles the exact rate shows.
+// The last settled rate; the host and DeepSeek Harness show none mid-stream.
 // Whole numbers from 10 up, one decimal below, the way the host shows it.
 // The engine reports no figures between a window's responses; keep the last ones
 // rather than flashing zero. A live window always carries a system prompt, so a
@@ -130,11 +127,7 @@ const contextFigures = (context: { tokens?: number; percent?: number }) => {
   return lastContext ?? { tokens: context.tokens ?? 0, percent: context.percent ?? 0 }
 }
 
-const speedText = (now: number) => {
-  const live = liveSince !== null && now - liveSince >= 250 ? liveTokens / ((now - liveSince) / 1000) : null
-  const value = live ?? speed
-  return value === null ? '' : `${live === null ? '' : '~'}${value >= 10 ? Math.round(value) : Math.round(value * 10) / 10}`
-}
+const speedText = () => (speed === null ? '' : `${speed >= 10 ? Math.round(speed) : Math.round(speed * 10) / 10}`)
 
 function diffCounter($: EngineInterface, e: RenderInput, slot: string, value: number, now: number) {
   const prefix = slot.endsWith('Added') ? '+' : '-'
@@ -593,7 +586,6 @@ export const register: Register = on => {
     cwd = (await $.session.cwd().catch(() => '')) || ''
     sessionMax = false
     speed = null
-    liveSince = null
     ttft = null
     effortOutput = ''
     effortMessagesKey = ''
@@ -640,13 +632,6 @@ export const register: Register = on => {
         if (text) {
           if (since === null) since = await $.clock.now()
           tokens += estimateTokens(text)
-          liveTokens = tokens
-          liveSince = since
-          // Redraw at most twice a second, so the figure follows the stream.
-          if (Date.now() - speedAskedAt >= 500) {
-            speedAskedAt = Date.now()
-            $.ui.invalidate('ui.render')
-          }
         }
         yield chunk
       }
@@ -656,8 +641,6 @@ export const register: Register = on => {
       if (since !== null && ended > since) {
         // A gateway that reports no usage keeps the estimate.
         speed = (result.usage?.output_tokens || tokens) / ((ended - since) / 1000)
-        // Settle the live figure first, so the redraw shows the exact rate.
-        if (liveSince === since) liveSince = null
         $.ui.invalidate('ui.render')
       }
       if (tracked) {
@@ -675,8 +658,6 @@ export const register: Register = on => {
         $.ui.invalidate('ui.render')
       }
       throw error
-    } finally {
-      if (liveSince === since) liveSince = null
     }
   })
 
@@ -773,7 +754,7 @@ export const register: Register = on => {
     const pct = Math.round(figures.percent)
     const color = levelColor(pct)
     const now = await $.clock.now()
-    const rate = speedText(now)
+    const rate = speedText()
     const cost = quotaProvider === 'DeepSeek' ? await sessionCost($).catch(() => null) : null
     // The desktop draws its own type scale and spacing steps: the labels step
     // down, the groups spread and the rows centre. The terminal keeps its cells.
@@ -853,7 +834,7 @@ export const register: Register = on => {
     const pct = Math.round(figures.percent)
     const color = levelColor(pct)
     const now = await $.clock.now()
-    const rate = speedText(now)
+    const rate = speedText()
     const cost = quotaProvider === 'DeepSeek' ? await sessionCost($).catch(() => null) : null
     const mins = Math.max(0, Math.round((now - startedAt) / 60000))
     const limits = rateLimits.map(r => `${r.kind} 剩${Math.round(100 - r.percentUsed)}%`).join('   ')

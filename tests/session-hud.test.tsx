@@ -203,7 +203,7 @@ test('other providers do not show a model cost', async ($, on) => {
   await band.unmount()
 })
 
-test('token speed estimates while a step streams and settles on the reported usage', async ($, on) => {
+test('token speed shows only once a step settles on the reported usage', async ($, on) => {
   const clock = wire($, on, 'https://api.deepseek.com/anthropic')
   mock.store(on)
   on('session.id', () => ({ value: 'speed-test' }))
@@ -222,12 +222,13 @@ test('token speed estimates while a step streams and settles on the reported usa
   await clock.advance(1_000)
   await stream.next()
   await band.redraw()
-  // 40 CJK characters and 40 others ≈50 tokens in one second.
-  expect((await band.find({ type: 'Text', text: /^~50$/ }))?.text).toBeDefined()
+  // Nothing is estimated mid-stream, the way the host and DeepSeek Harness do it.
+  expect(await band.find({ type: 'Text', text: /^tok\/s$/ })).toBeUndefined()
   while (!(await stream.next()).done) {}
   await clock.settle()
   await band.redraw()
   expect((await band.find({ type: 'Text', text: /^80$/ }))?.text).toBeDefined()
+  expect((await band.find({ type: 'Text', text: /^tok\/s$/ }))?.text).toBeDefined()
   await band.unmount()
 })
 

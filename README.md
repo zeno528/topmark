@@ -30,12 +30,12 @@ ctx 42% 84k/200k   MiniMax-M3.1-Flash · max   31 tok/s
   has already started may leave the estimate incomplete. Rates and holidays need updating
   when the official rules change; this figure is not the official bill.
 - `31 tok/s` — the model's output speed, beside the model in the band and on
-  the pane's `速度` row. While a request streams it is estimated from the chunks
-  and marked `~31` (a CJK character ≈1 token, anything else ≈4 characters a
-  token); when the request ends, the provider's reported output tokens replace
-  it with the exact rate, measured from the first chunk to the last. A gateway
-  that reports no usage keeps the estimate. Thinking and tool arguments count as
-  output; input and cache tokens do not. It lives in memory only, so a new
+  the pane's `速度` row. It appears when a request ends: the provider's reported
+  output tokens over the time from the first chunk to the last. Nothing is shown
+  while a request streams, as the host and DeepSeek Harness do. A gateway that
+  reports no usage falls back to an estimate from the chunks (a CJK character ≈1
+  token, anything else ≈4 characters a token). Thinking and tool arguments count
+  as output; input and cache tokens do not. It lives in memory only, so a new
   session starts without it.
 - the model in use and the reasoning effort level, coloured by level the way
   Claude Code does: `low` yellow, `medium` green, `high` blue, `xhigh` light
