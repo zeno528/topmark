@@ -137,7 +137,7 @@ This repository is its own marketplace. Add it, then install the plugin:
 
 ```sh
 claude plugin marketplace add zeno528/session-hud
-claude plugin install topmark@zwf-mods
+claude plugin install topmark@zeno528
 ```
 
 In a session on Claude Code 2.1.275 or later, one command does both:
@@ -145,8 +145,6 @@ In a session on Claude Code 2.1.275 or later, one command does both:
 ```
 /plugin install topmark --marketplace zeno528/session-hud
 ```
-
-The repository is private, so a machine that installs it needs access to it.
 
 ## Develop
 
@@ -161,7 +159,7 @@ export CLAUDE_CODE_PLUGIN_DIRS="$HOME/mods/session-hud"
 Start a new shell after that. To try the mod in one session only:
 
 ```bash
-claude --plugin-dir /Users/zwf/mods/session-hud
+claude --plugin-dir ~/mods/session-hud
 ```
 
 ## Notes

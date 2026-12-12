@@ -113,7 +113,7 @@ base URL 时显示 `settings.json 未设置 ANTHROPIC_BASE_URL`。
 
 ```sh
 claude plugin marketplace add zeno528/session-hud
-claude plugin install topmark@zwf-mods
+claude plugin install topmark@zeno528
 ```
 
 在 Claude Code 2.1.275 及以上的会话里，一条命令即可：
@@ -121,8 +121,6 @@ claude plugin install topmark@zwf-mods
 ```
 /plugin install topmark --marketplace zeno528/session-hud
 ```
-
-仓库是私有的，安装的机器需要有访问权限。
 
 ## 本地开发
 
@@ -137,7 +135,7 @@ export CLAUDE_CODE_PLUGIN_DIRS="$HOME/mods/session-hud"
 之后新开一个 shell。只在单次会话中试用：
 
 ```bash
-claude --plugin-dir /Users/zwf/mods/session-hud
+claude --plugin-dir ~/mods/session-hud
 ```
 
 ## 说明

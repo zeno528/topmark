@@ -2,7 +2,7 @@
   "name": "topmark",
   "version": "0.2.5",
   "description": "Context fill, cost and git branch above the prompt, with a /hud pane",
-  "author": { "name": "zwf" },
+  "author": { "name": "zeno528" },
   "homepage": "https://github.com/zeno528/session-hud",
   "repository": "https://github.com/zeno528/session-hud"
 }

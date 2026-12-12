@@ -1,7 +1,7 @@
 {
-  "name": "zwf-mods",
-  "description": "zwf's own Claude Code mods",
-  "owner": { "name": "zwf" },
+  "name": "zeno528",
+  "description": "zeno528's Claude Code mods",
+  "owner": { "name": "zeno528" },
   "plugins": [
     { "name": "topmark", "source": "./" }
   ]
