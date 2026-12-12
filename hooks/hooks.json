@@ -1,4 +1,4 @@
 {
-  "description": "The session-hud hooks module",
+  "description": "The topmark hooks module",
   "modules": ["./register.tsx"]
 }

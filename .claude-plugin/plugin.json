@@ -1,5 +1,5 @@
 {
-  "name": "session-hud",
+  "name": "topmark",
   "version": "0.2.5",
   "description": "Context fill, cost and git branch above the prompt, with a /hud pane",
   "author": { "name": "zwf" },

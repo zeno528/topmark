@@ -2,7 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import { deepseekCost } from '../hooks/deepseek-cost'
 
 const BAND = {
-  plugin: 'session-hud',
+  plugin: 'topmark',
   component: 'AbovePrompt',
   props: {
     hasSurvey: false,
@@ -15,7 +15,7 @@ const BAND = {
 } as const
 
 const PANE = {
-  plugin: 'session-hud',
+  plugin: 'topmark',
   component: 'Pane',
   requestId: 'hud',
   props: {
@@ -36,7 +36,7 @@ test('file edit titles show only the changes in that edit', async ($, on) => {
     isRunning: false, isErrored: false, isInterrupted: false,
     output: { structuredPatch: [{ lines: [' unchanged', '-old', '-old again', '+new', '\\ No newline at end of file'] }] },
   }
-  const row = await $.ui.mount({ plugin: 'session-hud', component: 'ToolUse', requestId: 'edit-1', surface: 'terminal', props })
+  const row = await $.ui.mount({ plugin: 'topmark', component: 'ToolUse', requestId: 'edit-1', surface: 'terminal', props })
   expect((await row.find({ type: 'Text', text: /^Update$/ }))?.text).toBeDefined()
   expect((await row.find({ type: 'Text', text: /\/repo\/a\.ts/ }))?.text).toBeDefined()
   expect((await row.find({ type: 'Text', text: /^\+1$/ }))?.props.color).toBe('green')
@@ -56,7 +56,7 @@ test('new files count their lines without inventing an unavailable overwrite dif
     isRunning: false, isErrored: false, isInterrupted: false,
     output: { type: 'create', content: 'first\nsecond\n', structuredPatch: [] },
   }
-  const row = await $.ui.mount({ plugin: 'session-hud', component: 'ToolUse', requestId: 'write-1', surface: 'terminal', props })
+  const row = await $.ui.mount({ plugin: 'topmark', component: 'ToolUse', requestId: 'write-1', surface: 'terminal', props })
   expect((await row.find({ type: 'Text', text: /^\+2$/ }))?.text).toBeDefined()
   expect((await row.find({ type: 'Text', text: /^-0$/ }))?.text).toBeDefined()
   await row.redraw({ ...props, output: { ...props.output, type: 'update' } })
@@ -1059,3 +1059,67 @@ for (const command of ['effort', 'model']) {
     }
   })
 }
+
+test('the pane lists the project servers that listen, drops them once they end, and stops reading when the session ends', async ($, on) => {
+  const clock = wire($, on, 'https://api.deepseek.com/anthropic')
+  mock.store(on)
+  on('session.end', () => ({ sessionId: 'servers-test' }))
+  // pid 100 listens from inside the project; pid 200 from somewhere else.
+  let listing = 'p100\nf10\nn*:5173\np200\nf11\nn127.0.0.1:3000\n'
+  let owners = 'p100\ncnode\nfcwd\nn/repo/web\np200\ncpython3\nfcwd\nn/elsewhere\n'
+  let reads = 0
+  on('process.run', (_: any, e: any) => {
+    if (e.argv[0] !== 'lsof') return { value: gitResult(e.argv, '') }
+    reads += 1
+    return {
+      value: {
+        exitCode: 0, stderr: '', isStdoutTruncated: false, isStderrTruncated: false,
+        stdout: e.argv.includes('cwd') ? owners : listing,
+      },
+    }
+  })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+
+  // Drawing the pane starts the reads; only the listener inside the project shows.
+  const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await clock.settle()
+  await pane.redraw()
+  expect((await pane.find({ type: 'Text', text: /^node :5173$/ }))?.text).toBeDefined()
+  // Only the dot is coloured: the rest of the row stays plain.
+  expect((await pane.find({ type: 'Text', text: /^●$/ }))?.props.color).toBe('green')
+  expect((await pane.find({ type: 'Text', text: /^node :5173$/ }))?.props.color).toBeUndefined()
+  expect(await pane.find({ type: 'Text', text: /python3/ })).toBeUndefined()
+
+  // It ends: the row goes at the next read, and nothing is left behind for it.
+  listing = ''
+  await clock.advance(3_000)
+  await clock.settle()
+  await pane.redraw()
+  expect(await pane.find({ type: 'Text', text: /node/ })).toBeUndefined()
+  expect(await pane.find({ type: 'Text', text: /已结束/ })).toBeUndefined()
+  await pane.unmount()
+
+  // The session ends: nothing reads the machine any more.
+  await $.session.end({ reason: 'other' } as any)
+  const before = reads
+  await clock.advance(9_000)
+  await clock.settle()
+  expect(reads).toBe(before)
+
+  // A new session in the same project starts from what listens now: no history.
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  const again = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await clock.settle()
+  await again.redraw()
+  expect(await again.find({ type: 'Text', text: /node/ })).toBeUndefined()
+
+  // Started again under a new pid: one row.
+  listing = 'p300\nf12\nn*:5173\n'
+  owners = 'p300\ncnode\nfcwd\nn/repo/web\n'
+  await clock.advance(3_000)
+  await clock.settle()
+  await again.redraw()
+  expect((await again.find({ type: 'Text', text: /^node :5173$/ }))?.text).toBeDefined()
+  await again.unmount()
+})
+

@@ -1,4 +1,4 @@
-# session-hud
+# topmark
 
 [English](README.md) | 中文
 
@@ -66,6 +66,12 @@ transcript 中每个已完成的 `Edit` / `Write` 行也会在行内显示该次
 运行时长、速率限制窗口、工作区差值（`diff` 行）、上一次请求等待首个
 token 的时间（`TTFT` 行），以及按状态统计的 agent（`agents` 行）。
 
+面板还有 `servers` 行：项目根目录（Git 仓库根，非仓库时取会话目录）下
+正在监听 TCP 的进程，`● node :5173` 表示在跑。只在面板打开时每 3 秒读
+一次（两次 `lsof`），面板关闭或会话结束即停。进程结束后下一次读取就从
+这一行消失，不留历史记录，所以重启同一个服务只显示一行。没装 `lsof` 的
+机器不显示这一行。
+
 模型和推理强度来自 `turn.step` 事件，因此是实际请求所用的值——包括引擎为
 模型静默降级之后的值。会话第一轮之前，以及任何命令结束之后，它们按引擎
 自己的优先级读取（已对照 2.1.310 验证）：先 `CLAUDE_CODE_EFFORT_LEVEL`，
@@ -107,13 +113,13 @@ base URL 时显示 `settings.json 未设置 ANTHROPIC_BASE_URL`。
 
 ```sh
 claude plugin marketplace add zeno528/session-hud
-claude plugin install session-hud@zwf-mods
+claude plugin install topmark@zwf-mods
 ```
 
 在 Claude Code 2.1.275 及以上的会话里，一条命令即可：
 
 ```
-/plugin install session-hud --marketplace zeno528/session-hud
+/plugin install topmark --marketplace zeno528/session-hud
 ```
 
 仓库是私有的，安装的机器需要有访问权限。

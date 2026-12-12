@@ -3,6 +3,6 @@
   "description": "zwf's own Claude Code mods",
   "owner": { "name": "zwf" },
   "plugins": [
-    { "name": "session-hud", "source": "./" }
+    { "name": "topmark", "source": "./" }
   ]
 }

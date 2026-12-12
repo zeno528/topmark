@@ -1,5 +1,5 @@
 {
-  "name": "session-hud",
+  "name": "topmark",
   "private": true,
   "scripts": {
     "typecheck": "tsc --noEmit"

@@ -6,6 +6,7 @@ const PANE = 'hud'
 const QUOTA_TTL_MS = 60_000
 const QUOTA_TICK_MS = 30_000
 const GIT_TICK_MS = 2_000
+const SERVER_TICK_MS = 3_000
 
 type Tone = 'ok' | 'warn' | 'bad'
 
@@ -80,6 +81,14 @@ let quotaRefresh: Promise<void> | null = null
 let timer: { cancel: () => void } | null = null
 let gitTimer: { cancel: () => void } | null = null
 let gitRefresh: Promise<void> | null = null
+// Local servers: the processes listening inside the project right now. A server
+// that ended is gone from the list at the next read; nothing is remembered.
+type Server = { pid: number; port: number; command: string }
+let projectRoot = ''
+let servers: Server[] = []
+let serversKey = ''
+let serverTimer: { cancel: () => void } | null = null
+let serverRefresh: Promise<void> | null = null
 const diffMotion = new Map<string, { from: number; value: number; at: number }>()
 const failedCounters = new Set<string>()
 type Cost = { amount: number; partial: boolean }
@@ -298,6 +307,7 @@ async function readGit($: EngineInterface) {
     if (root.exitCode !== 0) throw new Error('not a repository')
     inRepo = true
     const gitRoot = root.stdout.trim()
+    projectRoot = gitRoot
     const [status, diff, untracked] = await Promise.all([
       $.process.run(['git', 'status', '--porcelain', '--branch'], { cwd: gitRoot }),
       $.process.run(['git', 'diff', '--numstat', 'HEAD', '--'], { cwd: gitRoot }),
@@ -329,7 +339,7 @@ async function readGit($: EngineInterface) {
         const old = await $.process.run(['git', 'diff', '--numstat', 'HEAD', '--', `:(literal)${path}`], { cwd: gitRoot })
         if (old.exitCode !== 0 || old.isStdoutTruncated) throw new Error('incomplete deleted file diff')
         adjustment += Number(old.stdout.split('\t')[1]) || 0
-        return $.process.run(['sh', '-c', 'f=$(mktemp "${TMPDIR:-/tmp}/session-hud.XXXXXX") || exit; trap \'rm -f "$f"\' EXIT; git show "HEAD:$1" > "$f" || exit; git diff --no-index --numstat -- "$f" "$1"', 'session-hud', path], { cwd: gitRoot })
+        return $.process.run(['sh', '-c', 'f=$(mktemp "${TMPDIR:-/tmp}/topmark.XXXXXX") || exit; trap \'rm -f "$f"\' EXIT; git show "HEAD:$1" > "$f" || exit; git diff --no-index --numstat -- "$f" "$1"', 'topmark', path], { cwd: gitRoot })
       }))
       for (const result of batch) {
         if ((result.exitCode !== 0 && result.exitCode !== 1) || result.isStdoutTruncated || result.stderr) throw new Error('incomplete file diff')
@@ -350,6 +360,7 @@ async function readGit($: EngineInterface) {
   } catch {
     // Not a repository is an answer; any later failure keeps the last figures for the next tick.
     if (!inRepo) {
+      projectRoot = ''
       branch = null
       dirty = false
       added = 0
@@ -368,6 +379,66 @@ function refreshGit($: EngineInterface): Promise<void> {
     if (before.some((value, i) => value !== after[i])) $.ui.invalidate('ui.render')
   })().finally(() => { gitRefresh = null })
   return gitRefresh
+}
+
+// The project's listening TCP processes: the dev servers an agent or the person
+// started, whichever session started them.
+// shortcut: `lsof` only; a machine without it shows no servers.
+async function readServers($: EngineInterface): Promise<Server[]> {
+  const listen = await $.process.run(['lsof', '-nP', '-iTCP', '-sTCP:LISTEN', '-Fpn'])
+  if (listen.isStdoutTruncated || (listen.exitCode !== 0 && (listen.stdout || listen.stderr))) throw new Error('lsof failed')
+  const ports = new Map<number, number>()
+  let pid = 0
+  for (const line of listen.stdout.split('\n')) {
+    if (line.startsWith('p')) pid = Number(line.slice(1))
+    else if (line.startsWith('n') && !ports.has(pid)) ports.set(pid, Number(line.slice(line.lastIndexOf(':') + 1)))
+  }
+  if (!ports.size) return []
+  const owners = await $.process.run(['lsof', '-a', '-p', [...ports.keys()].join(','), '-d', 'cwd', '-Fpcn'])
+  if (owners.isStdoutTruncated || (owners.exitCode !== 0 && (owners.stdout || owners.stderr))) throw new Error('lsof failed')
+  const found: Server[] = []
+  let owner: { pid: number; command: string } | null = null
+  for (const line of owners.stdout.split('\n')) {
+    if (line.startsWith('p')) owner = { pid: Number(line.slice(1)), command: '' }
+    else if (owner && line.startsWith('c')) owner.command = line.slice(1)
+    else if (owner && line.startsWith('n')) {
+      const port = ports.get(owner.pid)
+      const dir = line.slice(1)
+      if (port && (dir === projectRoot || dir.startsWith(`${projectRoot}/`))) found.push({ pid: owner.pid, port, command: owner.command })
+    }
+  }
+  return found
+}
+
+// One read per tick while the pane is open; a redraw only when the list moved.
+function refreshServers($: EngineInterface): Promise<void> {
+  if (serverRefresh) return serverRefresh
+  serverRefresh = (async () => {
+    if (!projectRoot) return
+    let running: Server[]
+    try {
+      running = await readServers($)
+    } catch {
+      return // lsof is missing or failed: the last answer stands
+    }
+    const sig = JSON.stringify(running)
+    if (sig === serversKey) return
+    servers = running
+    serversKey = sig
+    $.ui.invalidate('ui.render')
+  })().finally(() => { serverRefresh = null })
+  return serverRefresh
+}
+
+function startServers($: EngineInterface) {
+  if (serverTimer) return
+  serverTimer = $.clock.every(SERVER_TICK_MS, () => quietly(refreshServers($)))
+  quietly(refreshServers($))
+}
+
+function stopServers() {
+  serverTimer?.cancel()
+  serverTimer = null
 }
 
 const toneOf = (left: number): Tone => (left <= 10 ? 'bad' : left <= 30 ? 'warn' : 'ok')
@@ -584,6 +655,7 @@ export const register: Register = on => {
     // A reload can happen halfway through a turn, without another turn.start.
     gitTimer = $.clock.every(GIT_TICK_MS, () => quietly(refreshGit($)))
     cwd = (await $.session.cwd().catch(() => '')) || ''
+    projectRoot ||= cwd
     sessionMax = false
     speed = null
     ttft = null
@@ -601,6 +673,8 @@ export const register: Register = on => {
     timer?.cancel()
     timer = $.clock.every(QUOTA_TICK_MS, () => quietly(refreshQuota($, false)))
     quietly(refreshQuota($, false))
+    servers = []
+    serversKey = ''
     return next(e)
   })
 
@@ -609,6 +683,7 @@ export const register: Register = on => {
     gitTimer = null
     timer?.cancel()
     timer = null
+    stopServers()
     return next(e)
   })
 
@@ -684,6 +759,12 @@ export const register: Register = on => {
     // Reads the config every turn, so a profile switch shows up at once.
     quietly(refreshQuota($, false))
     $.ui.invalidate('ui.render')
+    return next(e)
+  })
+
+  // The pane's own drawing starts the reads; closing it stops them.
+  on('ui.close', { id: PANE }, ($, e, next) => {
+    stopServers()
     return next(e)
   })
 
@@ -827,6 +908,7 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    startServers($)
     const { Box, Text, Button } = $.ui.resolve(e)
     await refreshCommandEffort($)
     const { context, rateLimits, startedAt } = await $.session.usage()
@@ -845,6 +927,7 @@ export const register: Register = on => {
       .filter(([, n]) => n > 0)
       .map(([s, n]) => `${n} ${s === 'completed' ? 'done' : s}`)
       .join(' · ')
+    const serverRows = servers.map(s => ({ key: `${s.pid}:${s.port}`, text: `${s.command} :${s.port}` }))
     if (e.surface === 'desktop') {
       // No cells to line labels up in: a row is its label at the leading edge
       // and its value at the trailing one, and the figure the pane leads with
@@ -887,6 +970,16 @@ export const register: Register = on => {
               </Box>
             )) : null}
             {limits ? kv('limits', <Text>{limits}</Text>) : null}
+            {serverRows.length ? kv('servers', (
+              <Box flexDirection="column" alignItems="flex-end">
+                {serverRows.map(s => (
+                  <Box key={s.key} flexDirection="row" gap={1}>
+                    <Text color="green">●</Text>
+                    <Text>{s.text}</Text>
+                  </Box>
+                ))}
+              </Box>
+            )) : null}
           </Box>
           <Box flexDirection="column" rowGap="xs">
             <Text dimColor size="caption">用量</Text>
@@ -944,6 +1037,19 @@ export const register: Register = on => {
           </Box>
         ) : null}
         {limits ? row('limits', limits) : null}
+        {serverRows.length ? (
+          <Box flexDirection="row" columnGap={2}>
+            {labelCell('servers')}
+            <Box flexDirection="column">
+              {serverRows.map(s => (
+                <Box key={s.key} flexDirection="row" gap={1}>
+                  <Text color="green">●</Text>
+                  <Text>{s.text}</Text>
+                </Box>
+              ))}
+            </Box>
+          </Box>
+        ) : null}
         <Text dimColor>{rule}</Text>
         <Box flexDirection="row" columnGap={2}>
           {labelCell('用量')}

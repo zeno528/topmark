@@ -1,4 +1,4 @@
-# session-hud
+# topmark
 
 English | [中文](README.zh.md)
 
@@ -85,6 +85,13 @@ tool call count, uptime, rate-limit windows, the working tree's diff on its
 `diff` row, the last request's wait for its first token on its `TTFT` row, and
 the session's agents by status on its `agents` row.
 
+Its `servers` row lists the processes listening on TCP from inside the project
+(the Git root, or the session's folder outside a repository): `● node :5173`
+while one runs. It is read every 3 seconds while the pane is open, by two
+`lsof` calls, and stops when the pane closes or the session ends. A server
+that ended leaves the row at the next read; nothing is kept, so a restart
+shows as one row and not as a history. A machine without `lsof` shows no row.
+
 The model and effort come from the `turn.step` event, so they are the ones the
 actual request used — after any silent downgrade the engine applies for the
 model. Before the first turn of a session, and again after any command
@@ -130,13 +137,13 @@ This repository is its own marketplace. Add it, then install the plugin:
 
 ```sh
 claude plugin marketplace add zeno528/session-hud
-claude plugin install session-hud@zwf-mods
+claude plugin install topmark@zwf-mods
 ```
 
 In a session on Claude Code 2.1.275 or later, one command does both:
 
 ```
-/plugin install session-hud --marketplace zeno528/session-hud
+/plugin install topmark --marketplace zeno528/session-hud
 ```
 
 The repository is private, so a machine that installs it needs access to it.
