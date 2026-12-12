@@ -136,14 +136,14 @@ A base URL the mod does not recognise reads `未适配的供应商（<base URL>�
 This repository is its own marketplace. Add it, then install the plugin:
 
 ```sh
-claude plugin marketplace add zeno528/session-hud
+claude plugin marketplace add zeno528/topmark
 claude plugin install topmark@zeno528
 ```
 
 In a session on Claude Code 2.1.275 or later, one command does both:
 
 ```
-/plugin install topmark --marketplace zeno528/session-hud
+/plugin install topmark --marketplace zeno528/topmark
 ```
 
 ## Develop
@@ -153,13 +153,13 @@ To load a checkout instead, put it in the shell's environment rather than in
 
 ```sh
 # ~/.zshrc
-export CLAUDE_CODE_PLUGIN_DIRS="$HOME/mods/session-hud"
+export CLAUDE_CODE_PLUGIN_DIRS="$HOME/mods/topmark"
 ```
 
 Start a new shell after that. To try the mod in one session only:
 
 ```bash
-claude --plugin-dir ~/mods/session-hud
+claude --plugin-dir ~/mods/topmark
 ```
 
 ## Notes
